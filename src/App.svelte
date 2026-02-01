@@ -100,10 +100,10 @@
   const API_BASE =
     import.meta.env.VITE_API_URL || "http://localhost:3000/api/v1";
   const WS_URL =
-    (import.meta.env.VITE_API_URL || "http://localhost:3000").replace(
-      /^http/,
-      "ws",
-    ) + "/ws";
+    import.meta.env.VITE_WS_URL ||
+    (import.meta.env.VITE_API_URL || "http://localhost:3000")
+      .replace(/^http/, "ws")
+      .replace(/\/api\/v1\/?$/, "") + "/ws";
 
   // Audio context for notification sounds
   let audioContext = null;
