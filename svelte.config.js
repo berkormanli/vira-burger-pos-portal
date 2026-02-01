@@ -1,3 +1,4 @@
+import { vitePreprocess } from '@sveltejs/vite-plugin-svelte';
 import adapter from '@sveltejs/adapter-node';
 
 /** @type {import("@sveltejs/vite-plugin-svelte").SvelteConfig} */
