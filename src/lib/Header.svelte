@@ -29,7 +29,7 @@
         try {
             const token = localStorage.getItem("auth_token");
             const res = await fetch(
-                "http://localhost:3000/api/v1/auth/gib/status",
+                `${import.meta.env.VITE_API_URL || "http://localhost:3000/api/v1"}/auth/gib/status`,
                 {
                     headers: { Authorization: `Bearer ${token}` },
                 },

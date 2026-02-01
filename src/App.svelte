@@ -97,8 +97,13 @@
     dateFilter = "all";
   }
 
-  const API_BASE = "http://localhost:3000/api/v1";
-  const WS_URL = "ws://localhost:3000/ws";
+  const API_BASE =
+    import.meta.env.VITE_API_URL || "http://localhost:3000/api/v1";
+  const WS_URL =
+    (import.meta.env.VITE_API_URL || "http://localhost:3000").replace(
+      /^http/,
+      "ws",
+    ) + "/ws";
 
   // Audio context for notification sounds
   let audioContext = null;
