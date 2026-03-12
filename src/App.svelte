@@ -11,6 +11,7 @@
   import OrderFilter from "./lib/OrderFilter.svelte";
   import InvoiceHistory from "./lib/InvoiceHistory.svelte";
   import PrintPreview from "./lib/PrintPreview.svelte";
+  import InRestaurantReceipts from "./lib/InRestaurantReceipts.svelte";
   import { onMount } from "svelte";
   import {
     buildStatusFilterOptions,
@@ -494,7 +495,9 @@
       />
 
       <main class="main-content">
-        {#if loading}
+        {#if currentPage === "inhouse"}
+          <InRestaurantReceipts />
+        {:else if loading}
           <div class="loading-state">
             <div class="spinner"></div>
             <p>Yükleniyor...</p>

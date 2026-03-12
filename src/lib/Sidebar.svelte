@@ -3,6 +3,7 @@
         LayoutDashboard,
         ShoppingBag,
         FileText,
+        ChefHat,
         Settings as SettingsIcon,
     } from "lucide-svelte";
 
@@ -18,6 +19,7 @@
         { id: "dashboard", label: "Dashboard", icon: LayoutDashboard },
         { id: "orders", label: "Siparişler", icon: ShoppingBag },
         { id: "invoices", label: "Faturalar", icon: FileText },
+        { id: "inhouse", label: "Salon Adisyon", icon: ChefHat },
     ];
 </script>
 
@@ -41,7 +43,7 @@
     </div>
 
     <nav class="sidebar-nav">
-        {#each navItems as item}
+        {#each navItems as item (item.id)}
             {@const Icon = item.icon}
             <button
                 class="nav-item"
