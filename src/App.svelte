@@ -40,8 +40,8 @@
   let dateFilter = $state("all");
   let statusOptions = $derived(buildStatusFilterOptions(orders));
 
-  // Filtered orders
-  let filteredOrders = $derived.by(() => {
+  // Keep derived values as plain data, not callable wrappers.
+  function computeFilteredOrders() {
     let result = orders;
 
     // Search filter
@@ -104,7 +104,9 @@
     }
 
     return result;
-  });
+  }
+
+  let filteredOrders = $derived(computeFilteredOrders());
 
   function clearFilters() {
     searchQuery = "";

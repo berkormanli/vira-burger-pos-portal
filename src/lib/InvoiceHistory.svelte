@@ -12,8 +12,8 @@
 
     let { orders = [], onDeleteInvoice } = $props();
 
-    // Filter only orders with invoices
-    let invoices = $derived.by(() => {
+    // Keep derived values as plain data, not callable wrappers.
+    function buildInvoices() {
         return orders
             .filter((o) => o.invoice_status === "CREATED" && o.invoice_uuid)
             .map((o) => ({
@@ -27,11 +27,13 @@
                 status: o.invoice_status,
             }))
             .sort((a, b) => new Date(b.createdAt) - new Date(a.createdAt));
-    });
+    }
+
+    let invoices = $derived(buildInvoices());
 
     let searchQuery = $state("");
 
-    let filteredInvoices = $derived.by(() => {
+    function buildFilteredInvoices() {
         if (!searchQuery) return invoices;
         const q = searchQuery.toLowerCase();
         return invoices.filter(
@@ -40,7 +42,9 @@
                 inv.customerName?.toLowerCase().includes(q) ||
                 inv.orderId?.toString().includes(q),
         );
-    });
+    }
+
+    let filteredInvoices = $derived(buildFilteredInvoices());
 
     function formatCurrency(amount) {
         return new Intl.NumberFormat("tr-TR", {

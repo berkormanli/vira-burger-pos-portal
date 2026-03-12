@@ -10,11 +10,11 @@
         info: Info,
     };
 
-    const Icon = $derived(icons[type] || Info);
+    let Icon = $derived(icons[type] || Info);
 </script>
 
 <div class="toast toast-{type} animate-fade-in">
-    <svelte:component this={Icon} size={18} />
+    <Icon size={18} />
     <span class="toast-message">{message}</span>
 </div>
 

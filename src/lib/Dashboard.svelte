@@ -13,8 +13,8 @@
 
     let { orders = [] } = $props();
 
-    // Calculate stats from orders
-    let stats = $derived.by(() => {
+    // Keep derived values as plain data, not callable wrappers.
+    function computeStats() {
         const today = new Date();
         const todayTimestamp = new Date(
             today.getFullYear(),
@@ -60,7 +60,9 @@
             activeOrders: orders.filter((order) => !isFinalOrderStatus(order))
                 .length,
         };
-    });
+    }
+
+    let stats = $derived(computeStats());
 
     function formatCurrency(amount) {
         return new Intl.NumberFormat("tr-TR", {
