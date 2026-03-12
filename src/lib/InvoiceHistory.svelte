@@ -13,7 +13,7 @@
     let { orders = [], onDeleteInvoice } = $props();
 
     // Filter only orders with invoices
-    let invoices = $derived(() => {
+    let invoices = $derived.by(() => {
         return orders
             .filter((o) => o.invoice_status === "CREATED" && o.invoice_uuid)
             .map((o) => ({
@@ -23,7 +23,7 @@
                 customerName:
                     `${o.client?.name || ""} ${o.client?.surname || ""}`.trim(),
                 amount: o.payment?.amount || 0,
-                createdAt: o.created_at,
+                createdAt: o.created_at || o.createdAt,
                 status: o.invoice_status,
             }))
             .sort((a, b) => new Date(b.createdAt) - new Date(a.createdAt));
@@ -31,10 +31,10 @@
 
     let searchQuery = $state("");
 
-    let filteredInvoices = $derived(() => {
-        if (!searchQuery) return invoices();
+    let filteredInvoices = $derived.by(() => {
+        if (!searchQuery) return invoices;
         const q = searchQuery.toLowerCase();
-        return invoices().filter(
+        return invoices.filter(
             (inv) =>
                 inv.uuid?.toLowerCase().includes(q) ||
                 inv.customerName?.toLowerCase().includes(q) ||
@@ -64,7 +64,7 @@
 <section class="invoice-history">
     <div class="section-header">
         <h2><FileText size={24} /> Fatura Geçmişi</h2>
-        <span class="invoice-count">{invoices().length} fatura</span>
+        <span class="invoice-count">{invoices.length} fatura</span>
     </div>
 
     <!-- Search -->
@@ -79,7 +79,7 @@
 
     <!-- Invoice List -->
     <div class="invoice-list">
-        {#each filteredInvoices() as invoice (invoice.uuid)}
+        {#each filteredInvoices as invoice (invoice.uuid)}
             <div class="invoice-card card">
                 <div class="invoice-main">
                     <div class="invoice-icon">

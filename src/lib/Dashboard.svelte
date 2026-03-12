@@ -80,7 +80,7 @@
                 <ShoppingBag size={24} />
             </div>
             <div class="stat-content">
-                <span class="stat-value">{stats().todayOrders}</span>
+                <span class="stat-value">{stats.todayOrders}</span>
                 <span class="stat-label">Bugünkü Siparişler</span>
             </div>
         </div>
@@ -91,9 +91,7 @@
                 <DollarSign size={24} />
             </div>
             <div class="stat-content">
-                <span class="stat-value"
-                    >{formatCurrency(stats().todayRevenue)}</span
-                >
+                <span class="stat-value">{formatCurrency(stats.todayRevenue)}</span>
                 <span class="stat-label">Bugünkü Gelir</span>
             </div>
         </div>
@@ -104,7 +102,7 @@
                 <Clock size={24} />
             </div>
             <div class="stat-content">
-                <span class="stat-value">{stats().activeOrders}</span>
+                <span class="stat-value">{stats.activeOrders}</span>
                 <span class="stat-label">Aktif Siparişler</span>
             </div>
         </div>
@@ -115,7 +113,7 @@
                 <Package size={24} />
             </div>
             <div class="stat-content">
-                <span class="stat-value">{stats().totalOrders}</span>
+                <span class="stat-value">{stats.totalOrders}</span>
                 <span class="stat-label">Toplam Sipariş</span>
             </div>
         </div>
@@ -125,7 +123,7 @@
     <div class="breakdown-section">
         <h3>Sipariş Durumları</h3>
         <div class="breakdown-grid">
-            {#each stats().statusBreakdown as item (item.key)}
+            {#each stats.statusBreakdown as item (item.key)}
                 <div class="breakdown-item tone-{item.tone}">
                     {#if item.tone === "success"}
                         <CheckCircle size={18} />
@@ -149,23 +147,17 @@
         <div class="breakdown-grid">
             <div class="breakdown-item pending">
                 <Clock size={18} />
-                <span class="breakdown-count"
-                    >{stats().invoiceCounts.PENDING}</span
-                >
+                <span class="breakdown-count">{stats.invoiceCounts.PENDING}</span>
                 <span class="breakdown-label">Bekliyor</span>
             </div>
             <div class="breakdown-item created">
                 <FileText size={18} />
-                <span class="breakdown-count"
-                    >{stats().invoiceCounts.CREATED}</span
-                >
+                <span class="breakdown-count">{stats.invoiceCounts.CREATED}</span>
                 <span class="breakdown-label">Oluşturuldu</span>
             </div>
             <div class="breakdown-item failed">
                 <XCircle size={18} />
-                <span class="breakdown-count"
-                    >{stats().invoiceCounts.FAILED}</span
-                >
+                <span class="breakdown-count">{stats.invoiceCounts.FAILED}</span>
                 <span class="breakdown-label">Başarısız</span>
             </div>
         </div>
@@ -177,9 +169,7 @@
             <DollarSign size={20} />
             <span>Toplam Ciro</span>
         </div>
-        <span class="revenue-amount"
-            >{formatCurrency(stats().totalRevenue)}</span
-        >
+        <span class="revenue-amount">{formatCurrency(stats.totalRevenue)}</span>
     </div>
 </section>
 

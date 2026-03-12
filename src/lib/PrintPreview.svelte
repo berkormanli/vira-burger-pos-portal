@@ -92,7 +92,7 @@
                 </div>
 
                 <div class="receipt-items">
-                    {#each order.products as product, index (`preview-${product.name}-${index}`)}
+                    {#each order.products || [] as product, index (`preview-${product.name}-${index}`)}
                         {@const qty = product.count || product.quantity || 1}
                         <div class="item">
                             <span class="qty">{qty}x</span>
@@ -185,7 +185,7 @@
 
     <table class="receipt-table">
         <tbody>
-            {#each order.products as product, index (`thermal-${product.name}-${index}`)}
+            {#each order.products || [] as product, index (`thermal-${product.name}-${index}`)}
                 {@const qty = product.count || product.quantity || 1}
                 <tr>
                     <td class="col-qty">{qty}x</td>

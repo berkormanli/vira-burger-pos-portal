@@ -15,6 +15,7 @@
   import {
     buildStatusFilterOptions,
     labelFromCodeInfo,
+    normalizeOrder,
   } from "./lib/order-meta.js";
 
   let orders = $state([]);
@@ -113,10 +114,10 @@
   }
 
   const API_BASE =
-    import.meta.env.VITE_API_URL || "http://localhost:3000/api/v1";
+    import.meta.env.VITE_API_URL || "https://api.viraburger.com/api/v1";
   const WS_URL =
     import.meta.env.VITE_WS_URL ||
-    (import.meta.env.VITE_API_URL || "http://localhost:3000")
+    (import.meta.env.VITE_API_URL || "https://api.viraburger.com/api/v1")
       .replace(/^http/, "ws")
       .replace(/\/api\/v1\/?$/, "") + "/ws";
 
@@ -213,7 +214,8 @@
         headers: { Authorization: `Bearer ${token}` },
       });
       if (!res.ok) throw new Error("Failed to fetch orders");
-      const nextOrders = await res.json();
+      const data = await res.json();
+      const nextOrders = Array.isArray(data) ? data.map(normalizeOrder) : [];
       orders = nextOrders;
 
       if (selectedOrder) {
@@ -522,7 +524,7 @@
             onClear={clearFilters}
           />
           <Orders
-            orders={filteredOrders()}
+            orders={filteredOrders}
             onGenerateInvoice={generateInvoice}
             onPrint={openPrintPreview}
             onDeleteInvoice={deleteInvoice}

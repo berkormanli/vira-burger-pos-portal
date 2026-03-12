@@ -1,6 +1,34 @@
 const LEGACY_STATUS_INFO = {
+    325: {
+        raw: "325",
+        code: 325,
+        key: "SCHEDULED_AWAITING_APPROVAL",
+        text: "Ileri tarihli siparis, on onay bekliyor",
+        group: "order_status",
+    },
+    350: {
+        raw: "350",
+        code: 350,
+        key: "SCHEDULED_APPROVED",
+        text: "Ileri tarihli siparis, on onay alindi",
+        group: "order_status",
+    },
+    400: {
+        raw: "400",
+        code: 400,
+        key: "AWAITING_RESTAURANT_APPROVAL",
+        text: "Restoran onayi bekleniyor",
+        group: "order_status",
+    },
     PREPARING: {
         raw: "PREPARING",
+        code: 500,
+        key: "PREPARING",
+        text: "Sipariş hazırlanıyor",
+        group: "order_status",
+    },
+    500: {
+        raw: "500",
         code: 500,
         key: "PREPARING",
         text: "Sipariş hazırlanıyor",
@@ -13,11 +41,55 @@ const LEGACY_STATUS_INFO = {
         text: "Sipariş hazırlandı",
         group: "order_status",
     },
+    550: {
+        raw: "550",
+        code: 550,
+        key: "READY",
+        text: "Sipariş hazırlandı",
+        group: "order_status",
+    },
+    600: {
+        raw: "600",
+        code: 600,
+        key: "HANDED_OVER",
+        text: "Sipariş kuryeye teslim edildi",
+        group: "order_status",
+    },
+    700: {
+        raw: "700",
+        code: 700,
+        key: "ON_THE_WAY",
+        text: "Kurye yolda",
+        group: "order_status",
+    },
+    800: {
+        raw: "800",
+        code: 800,
+        key: "ARRIVED_AT_CUSTOMER",
+        text: "Kurye adrese ulaştı",
+        group: "order_status",
+    },
     DELIVERED: {
         raw: "DELIVERED",
         code: 900,
         key: "DELIVERED",
         text: "Sipariş teslim edildi",
+        group: "order_status",
+        isFinal: true,
+    },
+    900: {
+        raw: "900",
+        code: 900,
+        key: "DELIVERED",
+        text: "Sipariş teslim edildi",
+        group: "order_status",
+        isFinal: true,
+    },
+    1500: {
+        raw: "1500",
+        code: 1500,
+        key: "CANCELLED_BY_ADMIN",
+        text: "Sipariş admin tarafından iptal edildi",
         group: "order_status",
         isFinal: true,
     },
@@ -28,6 +100,94 @@ const LEGACY_STATUS_INFO = {
         text: "Sipariş iptal edildi",
         group: "order_status",
         isFinal: true,
+    },
+    1600: {
+        raw: "1600",
+        code: 1600,
+        key: "CANCELLED",
+        text: "Sipariş iptal edildi",
+        group: "order_status",
+        isFinal: true,
+    },
+};
+
+const LEGACY_DELIVERY_INFO = {
+    1: {
+        raw: "1",
+        code: 1,
+        key: "GETIR_DELIVERY",
+        text: "Getir Teslimatı",
+        group: "delivery_type",
+    },
+    2: {
+        raw: "2",
+        code: 2,
+        key: "RESTAURANT_DELIVERY",
+        text: "Restoran Teslimatı",
+        group: "delivery_type",
+    },
+    getir_delivery: {
+        raw: "getir_delivery",
+        code: 1,
+        key: "GETIR_DELIVERY",
+        text: "Getir Teslimatı",
+        group: "delivery_type",
+    },
+    restaurant_delivery: {
+        raw: "restaurant_delivery",
+        code: 2,
+        key: "RESTAURANT_DELIVERY",
+        text: "Restoran Teslimatı",
+        group: "delivery_type",
+    },
+};
+
+const LEGACY_PAYMENT_INFO = {
+    4: {
+        raw: "4",
+        code: 4,
+        key: "CASH",
+        text: "Nakit",
+        group: "payment_method",
+    },
+    26: {
+        raw: "26",
+        code: 26,
+        key: "ONLINE_PAYMENT",
+        text: "Online Ödeme",
+        group: "payment_method",
+        isOnline: true,
+    },
+    CASH: {
+        raw: "CASH",
+        code: 4,
+        key: "CASH",
+        text: "Nakit",
+        group: "payment_method",
+    },
+    ONLINE: {
+        raw: "ONLINE",
+        code: 26,
+        key: "ONLINE_PAYMENT",
+        text: "Online Ödeme",
+        group: "payment_method",
+        isOnline: true,
+    },
+    ONLINE_PAYMENT: {
+        raw: "ONLINE_PAYMENT",
+        code: 26,
+        key: "ONLINE_PAYMENT",
+        text: "Online Ödeme",
+        group: "payment_method",
+        isOnline: true,
+    },
+    "Online Ödeme": {
+        raw: "Online Ödeme",
+        code: 26,
+        key: "ONLINE_PAYMENT",
+        text: "Online Ödeme",
+        group: "payment_method",
+        isOnline: true,
     },
 };
 
@@ -89,6 +249,15 @@ function toNumber(value) {
 
 function getLegacyStatusLabel(status) {
     return LEGACY_STATUS_INFO[status]?.text || status || "-";
+}
+
+function getFallbackCodeInfo(map, value) {
+    if (value == null) {
+        return null;
+    }
+
+    const key = String(value).trim();
+    return map[key] || null;
 }
 
 export function labelFromCodeInfo(info, fallback = "-") {
@@ -153,7 +322,11 @@ export function isCancelledOrder(order) {
 }
 
 export function getDeliveryTypeInfo(order) {
-    return order?.deliveryTypeInfo || order?.delivery?.typeInfo || null;
+    return (
+        order?.deliveryTypeInfo ||
+        order?.delivery?.typeInfo ||
+        getFallbackCodeInfo(LEGACY_DELIVERY_INFO, order?.delivery?.type)
+    );
 }
 
 export function getDeliveryTypeKey(order) {
@@ -168,7 +341,14 @@ export function getDeliveryTypeLabel(order) {
 }
 
 export function getPaymentMethodInfo(order) {
-    return order?.paymentMethodInfo || order?.payment?.methodInfo || null;
+    return (
+        order?.paymentMethodInfo ||
+        order?.payment?.methodInfo ||
+        getFallbackCodeInfo(
+            LEGACY_PAYMENT_INFO,
+            order?.paymentMethod || order?.payment?.method,
+        )
+    );
 }
 
 export function getPaymentMethodLabel(order) {
@@ -278,4 +458,49 @@ export function getAddressSubline(address) {
     return [address.district, address.city, address.description]
         .filter(Boolean)
         .join(" • ") || "-";
+}
+
+export function normalizeOrder(order) {
+    if (!order || typeof order !== "object") {
+        return order;
+    }
+
+    const client = order.client || {};
+    const deliveryAddress =
+        order.delivery?.address || client.deliveryAddress || {};
+    const payment = order.payment || {};
+
+    return {
+        ...order,
+        created_at: order.created_at || order.createdAt || "",
+        invoice_status: order.invoice_status || order.invoiceStatus || "",
+        invoice_uuid: order.invoice_uuid || order.invoiceUuid || "",
+        invoice_url: order.invoice_url || order.invoiceUrl || "",
+        paymentMethod: order.paymentMethod || payment.method || "",
+        products: Array.isArray(order.products) ? order.products : [],
+        client: {
+            ...client,
+            phoneNumber:
+                client.phoneNumber ||
+                client.clientPhoneNumber ||
+                client.contactPhoneNumber ||
+                "",
+        },
+        delivery: {
+            ...order.delivery,
+            address: {
+                ...deliveryAddress,
+                details:
+                    deliveryAddress.details ||
+                    deliveryAddress.address ||
+                    deliveryAddress.description ||
+                    "",
+            },
+        },
+        payment: {
+            ...payment,
+            method: payment.method || order.paymentMethod || "",
+            amount: payment.amount || 0,
+        },
+    };
 }

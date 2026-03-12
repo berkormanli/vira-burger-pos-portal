@@ -15,7 +15,7 @@
 
         try {
             const baseUrl =
-                import.meta.env.VITE_API_URL || "http://localhost:3000/api/v1";
+                import.meta.env.VITE_API_URL || "https://api.viraburger.com/api/v1";
             const res = await fetch(`${baseUrl}/auth/login`, {
                 method: "POST",
                 headers: { "Content-Type": "application/json" },
