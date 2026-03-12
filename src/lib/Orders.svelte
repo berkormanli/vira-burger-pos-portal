@@ -4,12 +4,15 @@
         FileText,
         Printer,
         ExternalLink,
-        ClipboardList,
         Trash2,
         CheckCircle,
         Clock,
-        Eye,
     } from "lucide-svelte";
+    import {
+        getOrderPrimaryAction,
+        getOrderStatusBadge,
+        isFinalOrderStatus,
+    } from "./order-meta.js";
 
     let {
         orders = [],
@@ -17,30 +20,16 @@
         onPrint,
         onDeleteInvoice,
         onSelectOrder,
-        onUpdateStatus,
+        onRunOrderAction,
     } = $props();
 
     // Separate active and completed orders
     let activeOrders = $derived(
-        orders.filter(
-            (o) => o.status !== "DELIVERED" && o.status !== "CANCELLED",
-        ),
+        orders.filter((order) => !isFinalOrderStatus(order)),
     );
     let completedOrders = $derived(
-        orders.filter(
-            (o) => o.status === "DELIVERED" || o.status === "CANCELLED",
-        ),
+        orders.filter((order) => isFinalOrderStatus(order)),
     );
-
-    function getStatusBadge(status) {
-        const map = {
-            PREPARING: { class: "badge-warning", text: "Hazırlanıyor" },
-            PREPARED: { class: "badge-info", text: "Hazır" },
-            DELIVERED: { class: "badge-success", text: "Teslim Edildi" },
-            CANCELLED: { class: "badge-error", text: "İptal" },
-        };
-        return map[status] || { class: "badge-info", text: status };
-    }
 
     function getInvoiceBadge(status) {
         const map = {
@@ -57,6 +46,15 @@
             currency: "TRY",
         }).format(amount);
     }
+
+    function handleCardKeydown(event, order) {
+        if (event.key !== "Enter" && event.key !== " ") {
+            return;
+        }
+
+        event.preventDefault();
+        onSelectOrder?.(order);
+    }
 </script>
 
 <section class="orders-section">
@@ -68,14 +66,19 @@
 
     <div class="orders-grid">
         {#each activeOrders as order (order.id)}
+            {@const statusBadge = getOrderStatusBadge(order)}
+            {@const primaryAction = getOrderPrimaryAction(order)}
             <div
                 class="order-card card animate-fade-in clickable"
                 onclick={() => onSelectOrder?.(order)}
+                onkeydown={(event) => handleCardKeydown(event, order)}
+                role="button"
+                tabindex="0"
             >
                 <div class="order-header">
                     <span class="order-id">#{order.id}</span>
-                    <span class="badge {getStatusBadge(order.status).class}">
-                        {getStatusBadge(order.status).text}
+                    <span class="badge {statusBadge.className}">
+                        {statusBadge.label}
                     </span>
                 </div>
 
@@ -150,29 +153,18 @@
                     </button>
                 </div>
 
-                {#if onUpdateStatus && order.status !== "DELIVERED" && order.status !== "CANCELLED"}
+                {#if onRunOrderAction && !isFinalOrderStatus(order)}
                     <div class="card-footer-actions">
-                        {#if order.status === "PREPARING"}
+                        {#if primaryAction}
                             <button
-                                class="btn btn-info btn-block"
+                                class="btn {primaryAction.className} action-btn"
                                 onclick={(e) => {
                                     e.stopPropagation();
-                                    onUpdateStatus(order.id, "PREPARED");
+                                    onRunOrderAction(order.id, primaryAction);
                                 }}
                             >
                                 <CheckCircle size={16} />
-                                Hazırla
-                            </button>
-                        {:else if order.status === "PREPARED"}
-                            <button
-                                class="btn btn-success btn-block"
-                                onclick={(e) => {
-                                    e.stopPropagation();
-                                    onUpdateStatus(order.id, "DELIVERED");
-                                }}
-                            >
-                                <CheckCircle size={16} />
-                                Teslim Et
+                                {primaryAction.label}
                             </button>
                         {/if}
                         <button
@@ -184,7 +176,10 @@
                                         "Siparişi iptal etmek istediğinize emin misiniz?",
                                     )
                                 )
-                                    onUpdateStatus(order.id, "CANCELLED");
+                                    onRunOrderAction(order.id, {
+                                        endpoint: "cancel",
+                                        label: "İptal Et",
+                                    });
                             }}
                             title="İptal Et"
                         >
@@ -210,16 +205,18 @@
 
         <div class="orders-grid completed-grid">
             {#each completedOrders as order (order.id)}
+                {@const statusBadge = getOrderStatusBadge(order)}
                 <div
                     class="order-card card completed-card animate-fade-in clickable"
                     onclick={() => onSelectOrder?.(order)}
+                    onkeydown={(event) => handleCardKeydown(event, order)}
+                    role="button"
+                    tabindex="0"
                 >
                     <div class="order-header">
                         <span class="order-id">#{order.id}</span>
-                        <span
-                            class="badge {getStatusBadge(order.status).class}"
-                        >
-                            {getStatusBadge(order.status).text}
+                        <span class="badge {statusBadge.className}">
+                            {statusBadge.label}
                         </span>
                     </div>
 
@@ -466,6 +463,16 @@
 
     .btn-error:hover {
         background: #e04040;
+    }
+
+    .card-footer-actions {
+        display: flex;
+        gap: var(--space-sm);
+        margin-top: var(--space-md);
+    }
+
+    .card-footer-actions .action-btn {
+        flex: 1;
     }
 
     .invoice-uuid {

@@ -12,6 +12,10 @@
   import InvoiceHistory from "./lib/InvoiceHistory.svelte";
   import PrintPreview from "./lib/PrintPreview.svelte";
   import { onMount } from "svelte";
+  import {
+    buildStatusFilterOptions,
+    labelFromCodeInfo,
+  } from "./lib/order-meta.js";
 
   let orders = $state([]);
   let loading = $state(true);
@@ -33,9 +37,10 @@
   let statusFilter = $state("all");
   let invoiceFilter = $state("all");
   let dateFilter = $state("all");
+  let statusOptions = $derived(buildStatusFilterOptions(orders));
 
   // Filtered orders
-  let filteredOrders = $derived(() => {
+  let filteredOrders = $derived.by(() => {
     let result = orders;
 
     // Search filter
@@ -68,19 +73,29 @@
     // Date filter
     if (dateFilter !== "all") {
       const now = new Date();
-      const today = new Date(now.getFullYear(), now.getMonth(), now.getDate());
+      const today = new Date(
+        now.getFullYear(),
+        now.getMonth(),
+        now.getDate(),
+      ).getTime();
+      const weekAgo = new Date(
+        now.getFullYear(),
+        now.getMonth(),
+        now.getDate() - 7,
+      ).getTime();
+      const monthAgo = new Date(
+        now.getFullYear(),
+        now.getMonth() - 1,
+        now.getDate(),
+      ).getTime();
 
       result = result.filter((o) => {
-        const orderDate = new Date(o.created_at);
+        const orderDate = new Date(o.created_at).getTime();
         if (dateFilter === "today") {
           return orderDate >= today;
         } else if (dateFilter === "week") {
-          const weekAgo = new Date(today);
-          weekAgo.setDate(weekAgo.getDate() - 7);
           return orderDate >= weekAgo;
         } else if (dateFilter === "month") {
-          const monthAgo = new Date(today);
-          monthAgo.setMonth(monthAgo.getMonth() - 1);
           return orderDate >= monthAgo;
         }
         return true;
@@ -198,7 +213,18 @@
         headers: { Authorization: `Bearer ${token}` },
       });
       if (!res.ok) throw new Error("Failed to fetch orders");
-      orders = await res.json();
+      const nextOrders = await res.json();
+      orders = nextOrders;
+
+      if (selectedOrder) {
+        selectedOrder =
+          nextOrders.find((order) => order.id === selectedOrder.id) || null;
+      }
+
+      if (printPreviewOrder) {
+        printPreviewOrder =
+          nextOrders.find((order) => order.id === printPreviewOrder.id) || null;
+      }
     } catch (e) {
       error = e.message;
     } finally {
@@ -231,25 +257,55 @@
   }
 
   function handleWsEvent(msg) {
+    const data = msg.data || {};
+
     switch (msg.event) {
       case "invoice.generated":
-        addToast(`Fatura oluşturuldu: ${msg.data.orderId}`, "success");
+        addToast(`Fatura oluşturuldu: ${data.orderId}`, "success");
         fetchOrders();
         break;
       case "order.printed":
-        addToast(`Sipariş yazdırıldı: ${msg.data.orderId}`, "info");
+        addToast(`Sipariş yazdırıldı: ${data.orderId}`, "info");
         break;
+      case "order.new":
       case "order.created":
-        addToast("Yeni sipariş geldi!", "warning");
+        addToast(
+          data.order?.id || data.id
+            ? `Yeni sipariş #${data.order?.id || data.id} geldi!`
+            : "Yeni sipariş geldi!",
+          "warning",
+        );
         playNotificationSound();
         fetchOrders();
         break;
       case "order.status_changed":
         addToast(
-          `Sipariş #${msg.data.orderId} durumu: ${msg.data.status}`,
+          `Sipariş #${data.orderId} durumu: ${labelFromCodeInfo(
+            data.statusInfo,
+            data.status,
+          )}`,
           "info",
         );
         fetchOrders();
+        break;
+      case "courier.location":
+        addToast(
+          `Sipariş #${data.orderId} kurye durumu: ${labelFromCodeInfo(
+            data.statusInfo,
+            data.status,
+          )}`,
+          "info",
+        );
+        fetchOrders();
+        break;
+      case "restaurant.status":
+        addToast(
+          `Restoran durumu: ${labelFromCodeInfo(
+            data.statusInfo,
+            data.status,
+          )}`,
+          "info",
+        );
         break;
     }
   }
@@ -280,6 +336,20 @@
   function handleGibSessionExpired() {
     addToast("GİB oturumu sona erdi. Lütfen tekrar giriş yapın.", "warning");
     showSettings = true;
+  }
+
+  async function readResponseData(res) {
+    const text = await res.text();
+
+    if (!text) {
+      return null;
+    }
+
+    try {
+      return JSON.parse(text);
+    } catch {
+      return { message: text };
+    }
   }
 
   async function generateInvoice(orderId) {
@@ -358,22 +428,21 @@
     }
   }
 
-  async function updateOrderStatus(orderId, newStatus) {
+  async function runOrderAction(orderId, action) {
     try {
       const token = localStorage.getItem("auth_token");
-      const res = await fetch(`${API_BASE}/orders/${orderId}/status`, {
-        method: "PATCH",
-        headers: {
-          Authorization: `Bearer ${token}`,
-          "Content-Type": "application/json",
+      const res = await fetch(
+        `${API_BASE}/orders/${orderId}/${action.endpoint}`,
+        {
+          method: "POST",
+          headers: { Authorization: `Bearer ${token}` },
         },
-        body: JSON.stringify({ status: newStatus }),
-      });
-      const data = await res.json();
+      );
+      const data = await readResponseData(res);
       if (!res.ok) {
-        throw new Error(data.error || "Status update failed");
+        throw new Error(data?.error || "Order action failed");
       }
-      addToast(data.message, "success");
+      addToast(data?.message || "Sipariş durumu güncellendi", "success");
       fetchOrders();
     } catch (e) {
       addToast(`Hata: ${e.message}`, "error");
@@ -445,6 +514,7 @@
             {statusFilter}
             {invoiceFilter}
             {dateFilter}
+            {statusOptions}
             onSearchChange={(v) => (searchQuery = v)}
             onStatusChange={(v) => (statusFilter = v)}
             onInvoiceChange={(v) => (invoiceFilter = v)}
@@ -457,7 +527,7 @@
             onPrint={openPrintPreview}
             onDeleteInvoice={deleteInvoice}
             onSelectOrder={(order) => (selectedOrder = order)}
-            onUpdateStatus={updateOrderStatus}
+            onRunOrderAction={runOrderAction}
           />
         {:else if currentPage === "invoices"}
           <InvoiceHistory {orders} onDeleteInvoice={deleteInvoice} />
@@ -479,14 +549,14 @@
     {/if}
 
     {#if selectedOrder}
-      <OrderDetails
-        order={selectedOrder}
-        onClose={() => (selectedOrder = null)}
-        onGenerateInvoice={generateInvoice}
-        onPrint={openPrintPreview}
-        onDeleteInvoice={deleteInvoice}
-        onUpdateStatus={updateOrderStatus}
-      />
+        <OrderDetails
+          order={selectedOrder}
+          onClose={() => (selectedOrder = null)}
+          onGenerateInvoice={generateInvoice}
+          onPrint={openPrintPreview}
+          onDeleteInvoice={deleteInvoice}
+          onRunOrderAction={runOrderAction}
+        />
     {/if}
 
     {#if showPrintPreview && printPreviewOrder}

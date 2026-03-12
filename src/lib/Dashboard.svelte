@@ -9,18 +9,27 @@
         FileText,
         Package,
     } from "lucide-svelte";
+    import { buildStatusBreakdown, isFinalOrderStatus } from "./order-meta.js";
 
     let { orders = [] } = $props();
 
     // Calculate stats from orders
-    let stats = $derived(() => {
+    let stats = $derived.by(() => {
         const today = new Date();
-        today.setHours(0, 0, 0, 0);
+        const todayTimestamp = new Date(
+            today.getFullYear(),
+            today.getMonth(),
+            today.getDate(),
+        ).getTime();
 
         const todayOrders = orders.filter((o) => {
             const orderDate = new Date(o.created_at);
-            orderDate.setHours(0, 0, 0, 0);
-            return orderDate.getTime() === today.getTime();
+            const orderTimestamp = new Date(
+                orderDate.getFullYear(),
+                orderDate.getMonth(),
+                orderDate.getDate(),
+            ).getTime();
+            return orderTimestamp === todayTimestamp;
         });
 
         const totalRevenue = orders.reduce(
@@ -31,13 +40,6 @@
             (sum, o) => sum + (o.payment?.amount || 0),
             0,
         );
-
-        const statusCounts = {
-            PREPARING: orders.filter((o) => o.status === "PREPARING").length,
-            PREPARED: orders.filter((o) => o.status === "PREPARED").length,
-            DELIVERED: orders.filter((o) => o.status === "DELIVERED").length,
-            CANCELLED: orders.filter((o) => o.status === "CANCELLED").length,
-        };
 
         const invoiceCounts = {
             PENDING: orders.filter(
@@ -53,9 +55,10 @@
             todayOrders: todayOrders.length,
             totalRevenue,
             todayRevenue,
-            statusCounts,
+            statusBreakdown: buildStatusBreakdown(orders),
             invoiceCounts,
-            activeOrders: statusCounts.PREPARING + statusCounts.PREPARED,
+            activeOrders: orders.filter((order) => !isFinalOrderStatus(order))
+                .length,
         };
     });
 
@@ -122,34 +125,21 @@
     <div class="breakdown-section">
         <h3>Sipariş Durumları</h3>
         <div class="breakdown-grid">
-            <div class="breakdown-item preparing">
-                <Clock size={18} />
-                <span class="breakdown-count"
-                    >{stats().statusCounts.PREPARING}</span
-                >
-                <span class="breakdown-label">Hazırlanıyor</span>
-            </div>
-            <div class="breakdown-item prepared">
-                <Package size={18} />
-                <span class="breakdown-count"
-                    >{stats().statusCounts.PREPARED}</span
-                >
-                <span class="breakdown-label">Hazır</span>
-            </div>
-            <div class="breakdown-item delivered">
-                <CheckCircle size={18} />
-                <span class="breakdown-count"
-                    >{stats().statusCounts.DELIVERED}</span
-                >
-                <span class="breakdown-label">Teslim</span>
-            </div>
-            <div class="breakdown-item cancelled">
-                <XCircle size={18} />
-                <span class="breakdown-count"
-                    >{stats().statusCounts.CANCELLED}</span
-                >
-                <span class="breakdown-label">İptal</span>
-            </div>
+            {#each stats().statusBreakdown as item (item.key)}
+                <div class="breakdown-item tone-{item.tone}">
+                    {#if item.tone === "success"}
+                        <CheckCircle size={18} />
+                    {:else if item.tone === "error"}
+                        <XCircle size={18} />
+                    {:else if item.tone === "warning"}
+                        <Clock size={18} />
+                    {:else}
+                        <Package size={18} />
+                    {/if}
+                    <span class="breakdown-count">{item.count}</span>
+                    <span class="breakdown-label">{item.label}</span>
+                </div>
+            {/each}
         </div>
     </div>
 
@@ -306,36 +296,24 @@
         color: var(--color-text-muted);
     }
 
-    .breakdown-item.preparing {
-        border-color: var(--color-warning);
-        color: var(--color-warning);
-    }
-
-    .breakdown-item.prepared {
-        border-color: var(--color-info);
-        color: var(--color-info);
-    }
-
-    .breakdown-item.delivered {
-        border-color: var(--color-success);
-        color: var(--color-success);
-    }
-
-    .breakdown-item.cancelled {
-        border-color: var(--color-error);
-        color: var(--color-error);
-    }
-
+    .breakdown-item.tone-warning,
     .breakdown-item.pending {
         border-color: var(--color-warning);
         color: var(--color-warning);
     }
 
+    .breakdown-item.tone-info {
+        border-color: #6bffff;
+        color: #6bffff;
+    }
+
+    .breakdown-item.tone-success,
     .breakdown-item.created {
         border-color: var(--color-success);
         color: var(--color-success);
     }
 
+    .breakdown-item.tone-error,
     .breakdown-item.failed {
         border-color: var(--color-error);
         color: var(--color-error);

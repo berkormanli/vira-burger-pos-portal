@@ -101,6 +101,11 @@
             </div>
         {/if}
 
+        <button class="btn btn-secondary btn-yeni">
+            Yeni
+            <span class="badge-yeni">Yeni</span>
+        </button>
+
         <button class="btn btn-secondary" onclick={onRefresh}>
             <RefreshCw size={16} />
             Yenile
@@ -192,6 +197,25 @@
 
     .logout-btn:hover {
         background: rgba(255, 82, 82, 0.1);
+    }
+
+    .btn-yeni {
+        position: relative;
+    }
+
+    .badge-yeni {
+        position: absolute;
+        top: -6px;
+        right: -6px;
+        background: var(--color-error);
+        color: white;
+        font-size: 10px;
+        padding: 2px 5px;
+        border-radius: 8px;
+        font-weight: 700;
+        line-height: 1;
+        box-shadow: 0 2px 4px rgba(0, 0, 0, 0.1);
+        border: 2px solid var(--color-surface);
     }
 
     .menu-btn {

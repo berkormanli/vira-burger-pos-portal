@@ -13,6 +13,15 @@
         Trash2,
         CheckCircle,
     } from "lucide-svelte";
+    import {
+        getAddressLine,
+        getAddressSubline,
+        getDeliveryTypeLabel,
+        getOrderPrimaryAction,
+        getOrderStatusBadge,
+        getPaymentMethodLabel,
+        isFinalOrderStatus,
+    } from "./order-meta.js";
 
     let {
         order,
@@ -20,8 +29,10 @@
         onGenerateInvoice,
         onPrint,
         onDeleteInvoice,
-        onUpdateStatus,
+        onRunOrderAction,
     } = $props();
+    let statusBadge = $derived(getOrderStatusBadge(order));
+    let primaryAction = $derived(getOrderPrimaryAction(order));
 
     function formatCurrency(amount) {
         return new Intl.NumberFormat("tr-TR", {
@@ -33,16 +44,6 @@
     function formatDate(dateStr) {
         if (!dateStr) return "-";
         return new Date(dateStr).toLocaleString("tr-TR");
-    }
-
-    function getStatusBadge(status) {
-        const map = {
-            PREPARING: { class: "badge-warning", text: "Hazırlanıyor" },
-            PREPARED: { class: "badge-info", text: "Hazır" },
-            DELIVERED: { class: "badge-success", text: "Teslim Edildi" },
-            CANCELLED: { class: "badge-error", text: "İptal" },
-        };
-        return map[status] || { class: "badge-info", text: status };
     }
 
     function getInvoiceBadge(status) {
@@ -62,8 +63,8 @@
         <div class="modal-header">
             <div class="header-left">
                 <h2>Sipariş #{order.id}</h2>
-                <span class="badge {getStatusBadge(order.status).class}">
-                    {getStatusBadge(order.status).text}
+                <span class="badge {statusBadge.className}">
+                    {statusBadge.label}
                 </span>
             </div>
             <button class="btn btn-icon btn-secondary" onclick={onClose}>
@@ -101,13 +102,10 @@
                     <h3><MapPin size={18} /> Teslimat Adresi</h3>
                     <div class="address-box">
                         <p class="address-line">
-                            {order.delivery.address.details || ""}
+                            {getAddressLine(order.delivery.address)}
                         </p>
                         <p class="address-sub">
-                            {order.delivery.address.district || ""}
-                            {order.delivery.address.city
-                                ? `, ${order.delivery.address.city}`
-                                : ""}
+                            {getAddressSubline(order.delivery.address)}
                         </p>
                     </div>
                 </section>
@@ -117,7 +115,7 @@
             <section class="detail-section">
                 <h3><Package size={18} /> Ürünler</h3>
                 <div class="products-list">
-                    {#each order.products || [] as product, i}
+                    {#each order.products || [] as product, i (`detail-${product.name}-${i}`)}
                         {@const qty = product.count || product.quantity || 1}
                         <div class="product-item">
                             <div class="product-info">
@@ -146,9 +144,15 @@
                 <h3><CreditCard size={18} /> Ödeme</h3>
                 <div class="payment-summary">
                     <div class="payment-row">
+                        <span>Teslimat Tipi</span>
+                        <span class="payment-method"
+                            >{getDeliveryTypeLabel(order)}</span
+                        >
+                    </div>
+                    <div class="payment-row">
                         <span>Ödeme Yöntemi</span>
                         <span class="payment-method"
-                            >{order.payment?.method || "Belirtilmemiş"}</span
+                            >{getPaymentMethodLabel(order)}</span
                         >
                     </div>
                     <div class="payment-row total">
@@ -232,29 +236,18 @@
             </button>
         </div>
 
-        {#if onUpdateStatus && order.status !== "DELIVERED" && order.status !== "CANCELLED"}
+        {#if onRunOrderAction && !isFinalOrderStatus(order)}
             <div class="modal-actions">
-                {#if order.status === "PREPARING"}
+                {#if primaryAction}
                     <button
-                        class="btn btn-info"
+                        class="btn {primaryAction.className}"
                         onclick={() => {
-                            onUpdateStatus(order.id, "PREPARED");
+                            onRunOrderAction(order.id, primaryAction);
                             onClose();
                         }}
                     >
                         <CheckCircle size={16} />
-                        Siparişi Hazırla
-                    </button>
-                {:else if order.status === "PREPARED"}
-                    <button
-                        class="btn btn-success"
-                        onclick={() => {
-                            onUpdateStatus(order.id, "DELIVERED");
-                            onClose();
-                        }}
-                    >
-                        <CheckCircle size={16} />
-                        Teslim Et
+                        {primaryAction.label}
                     </button>
                 {/if}
                 <button
@@ -265,7 +258,10 @@
                                 "Siparişi iptal etmek istediğinize emin misiniz?",
                             )
                         ) {
-                            onUpdateStatus(order.id, "CANCELLED");
+                            onRunOrderAction(order.id, {
+                                endpoint: "cancel",
+                                label: "İptal Et",
+                            });
                             onClose();
                         }
                     }}

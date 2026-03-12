@@ -1,11 +1,15 @@
 <script>
     import { X, Printer } from "lucide-svelte";
+    import {
+        getAddressLine,
+        getAddressSubline,
+        getDeliveryTypeLabel,
+        getPaymentMethodLabel,
+    } from "./order-meta.js";
 
     let { order, onClose, onConfirmPrint } = $props();
     let isPrinting = $state(false);
     let printError = $state(null);
-
-    const PRINTBRIDGE_URL = "http://localhost:9100";
 
     function formatCurrency(amount) {
         return new Intl.NumberFormat("tr-TR", {
@@ -19,93 +23,12 @@
         return new Date(dateStr).toLocaleString("tr-TR");
     }
 
-    async function printToPrintBridge() {
-        isPrinting = true;
-        printError = null;
+    function handlePrint() {
+        window.print();
 
-        // Build PrintBridge template payload
-        const items = (order.products || []).map((p) => ({
-            name: p.name,
-            quantity: p.count || p.quantity || 1,
-            unit_price_try: p.price,
-            total_price_try: (p.count || p.quantity || 1) * p.price,
-        }));
-
-        const subtotal = items.reduce((sum, i) => sum + i.total_price_try, 0);
-
-        const payload = {
-            platform: "Getir Yemek",
-            merchant: {
-                name: "Vira Burger",
-                district: order.delivery?.address?.district || "",
-                neighborhood: "",
-            },
-            order: {
-                order_time:
-                    order.createdAt ||
-                    order.created_at ||
-                    new Date().toISOString(),
-                order_type: "Food delivery",
-            },
-            customer: {
-                name: `${order.client?.name || ""} ${order.client?.surname || ""}`.trim(),
-                address: {
-                    neighborhood: "",
-                    street_address:
-                        order.delivery?.address?.address ||
-                        order.delivery?.address?.addressLine ||
-                        "",
-                    floor: order.delivery?.address?.floor || "",
-                    apartment: order.delivery?.address?.aptNo || "",
-                    district: order.delivery?.address?.district || "",
-                    city: order.delivery?.address?.city || "",
-                    description: order.delivery?.address?.description || "",
-                },
-                phone:
-                    order.client?.clientPhoneNumber ||
-                    order.client?.contactPhoneNumber ||
-                    "",
-            },
-            items,
-            totals: {
-                subtotal_try: subtotal,
-                delivery_fee_try: 0,
-                vat: { included: true },
-                total_try: order.payment?.amount || subtotal,
-            },
-            payment: {
-                method:
-                    order.payment?.method || order.paymentMethod || "Online",
-                note: "",
-            },
-            notes: {
-                customer_note: order.note || "",
-            },
-        };
-
-        try {
-            const response = await fetch(`${PRINTBRIDGE_URL}/print/template`, {
-                method: "POST",
-                headers: { "Content-Type": "application/json" },
-                body: JSON.stringify(payload),
-            });
-
-            if (!response.ok) {
-                throw new Error(`PrintBridge error: ${response.status}`);
-            }
-
-            // Also notify backend
-            if (onConfirmPrint) {
-                onConfirmPrint(order.id);
-            }
-            onClose();
-        } catch (err) {
-            console.error("Print failed:", err);
-            printError =
-                err.message ||
-                "Yazıcıya bağlanılamadı. PrintBridge çalışıyor mu?";
-        } finally {
-            isPrinting = false;
+        // Also notify backend if needed (optional feedback loop)
+        if (onConfirmPrint) {
+            onConfirmPrint(order.id);
         }
     }
 </script>
@@ -122,7 +45,7 @@
         </div>
 
         <div class="modal-body">
-            <div class="receipt-preview">
+            <div class="receipt-preview-on-screen">
                 <div class="receipt-header">
                     <h3>VIRA BURGER</h3>
                     <p>Millet Mah. Derya Cad.</p>
@@ -148,16 +71,28 @@
                         <div class="row address">
                             <span>Adres:</span>
                             <span>
-                                {order.delivery.address.details}
-                                {order.delivery.address.district}/{order
-                                    .delivery.address.city}
+                                {getAddressLine(order.delivery.address)}
+                                <br />
+                                <small
+                                    >{getAddressSubline(
+                                        order.delivery.address,
+                                    )}</small
+                                >
                             </span>
                         </div>
                     {/if}
+                    <div class="row">
+                        <span>Teslimat:</span>
+                        <span>{getDeliveryTypeLabel(order)}</span>
+                    </div>
+                    <div class="row">
+                        <span>Ödeme:</span>
+                        <span>{getPaymentMethodLabel(order)}</span>
+                    </div>
                 </div>
 
                 <div class="receipt-items">
-                    {#each order.products as product}
+                    {#each order.products as product, index (`preview-${product.name}-${index}`)}
                         {@const qty = product.count || product.quantity || 1}
                         <div class="item">
                             <span class="qty">{qty}x</span>
@@ -202,7 +137,7 @@
             </button>
             <button
                 class="btn btn-primary"
-                onclick={printToPrintBridge}
+                onclick={handlePrint}
                 disabled={isPrinting}
             >
                 {#if isPrinting}
@@ -216,7 +151,84 @@
     </div>
 </div>
 
+<!-- HIDDEN THERMAL RECEIPT FOR PRINTING -->
+<div id="thermal-print-receipt">
+    <div class="receipt-center">
+        <div class="receipt-title">VIRA BURGER</div>
+        <div class="receipt-address">
+            Millet Mah. Derya Cad.<br />
+            Yıldırım / BURSA<br />
+            Tel: 0224 360 50 50
+        </div>
+    </div>
+
+    <hr class="receipt-dashed" />
+
+    <div class="receipt-meta">
+        <div class="receipt-meta-row">
+            <span>Sipariş: #{order.id}</span>
+            <span>T: {order.table || "-"}</span>
+        </div>
+        <div class="receipt-meta-row">
+            <span>{formatDate(order.created_at)}</span>
+        </div>
+        <div>Müşteri: {order.client?.name} {order.client?.surname}</div>
+        <div>Teslimat: {getDeliveryTypeLabel(order)}</div>
+        <div>Ödeme: {getPaymentMethodLabel(order)}</div>
+        {#if order.delivery?.address}
+            <div>Adres: {getAddressLine(order.delivery.address)}</div>
+            <div>{getAddressSubline(order.delivery.address)}</div>
+        {/if}
+    </div>
+
+    <hr class="receipt-dashed" />
+
+    <table class="receipt-table">
+        <tbody>
+            {#each order.products as product, index (`thermal-${product.name}-${index}`)}
+                {@const qty = product.count || product.quantity || 1}
+                <tr>
+                    <td class="col-qty">{qty}x</td>
+                    <td class="col-name">
+                        {product.name}
+                        {#if product.option}
+                            <br /><small>({product.option})</small>
+                        {/if}
+                    </td>
+                    <td class="col-price">
+                        {formatCurrency(product.price * qty)}
+                    </td>
+                </tr>
+            {/each}
+        </tbody>
+    </table>
+
+    <hr class="receipt-dashed" />
+
+    <table class="receipt-totals">
+        <tbody>
+            <tr class="grand-total">
+                <td>TOPLAM</td>
+                <td class="total-value"
+                    >{formatCurrency(order.payment?.amount || 0)}</td
+                >
+            </tr>
+        </tbody>
+    </table>
+
+    <hr class="receipt-dashed" />
+
+    <div class="receipt-footer">
+        Afiyet Olsun!<br />
+        Bizi tercih ettiğiniz için teşekkürler!<br /><br />
+        www.viraburger.com
+    </div>
+
+    <div class="receipt-order-id">VIRA-{order.id}</div>
+</div>
+
 <style>
+    /* Screen Styles */
     .modal-overlay {
         position: fixed;
         inset: 0;
@@ -231,7 +243,7 @@
 
     .modal-content {
         width: 100%;
-        max-width: 400px; /* Narrower for receipt feel */
+        max-width: 400px;
         max-height: 90vh;
         display: flex;
         flex-direction: column;
@@ -248,18 +260,18 @@
 
     .modal-body {
         padding: var(--space-lg);
-        background: #f8f9fa; /* Light gray background */
+        background: #f8f9fa;
         overflow-y: auto;
         display: flex;
         justify-content: center;
     }
 
-    .receipt-preview {
+    .receipt-preview-on-screen {
         background: white;
         padding: var(--space-md);
         width: 100%;
         box-shadow: 0 2px 8px rgba(0, 0, 0, 0.05);
-        font-family: "Courier New", Courier, monospace; /* Receipt font */
+        font-family: "Courier New", Courier, monospace;
         font-size: 14px;
         color: black;
         border: 1px dashed #ccc;
@@ -366,6 +378,107 @@
         border-radius: var(--radius-sm);
         font-size: 13px;
         margin-bottom: var(--space-sm);
+    }
+
+    /* Print Specific Hidden Div */
+    #thermal-print-receipt {
+        display: none;
+    }
+
+    /* Print Styles */
+    @media print {
+        @page {
+            size: 80mm auto;
+            margin: 0;
+        }
+
+        /* Hide everything */
+        :global(body) * {
+            visibility: hidden !important;
+        }
+
+        /* Show only the thermal receipt */
+        #thermal-print-receipt,
+        #thermal-print-receipt * {
+            visibility: visible !important;
+        }
+
+        #thermal-print-receipt {
+            display: block !important;
+            position: absolute;
+            top: 0;
+            left: 0;
+            width: 72mm;
+            padding: 4mm;
+            font-family: "Courier New", Courier, monospace;
+            font-size: 12px;
+            line-height: 1.4;
+            color: #000;
+            background: #fff;
+        }
+
+        .receipt-center {
+            text-align: center;
+        }
+        .receipt-title {
+            font-size: 16px;
+            font-weight: bold;
+            margin-bottom: 2px;
+        }
+        .receipt-address {
+            font-size: 11px;
+            margin-bottom: 6px;
+        }
+        .receipt-dashed {
+            border: none;
+            border-top: 1px dashed #000;
+            margin: 6px 0;
+        }
+        .receipt-meta {
+            font-size: 11px;
+        }
+        .receipt-meta-row {
+            display: flex;
+            justify-content: space-between;
+        }
+        .receipt-table {
+            width: 100%;
+            border-collapse: collapse;
+        }
+        .receipt-table td {
+            padding: 2px 0;
+            vertical-align: top;
+        }
+        .receipt-table .col-qty {
+            width: 24px;
+        }
+        .receipt-table .col-price {
+            text-align: right;
+            white-space: nowrap;
+        }
+        .receipt-totals {
+            width: 100%;
+        }
+        .receipt-totals .total-value {
+            text-align: right;
+        }
+        .receipt-totals .grand-total td {
+            font-weight: bold;
+            font-size: 14px;
+            padding-top: 4px;
+            border-top: 1px dashed #000;
+        }
+        .receipt-footer {
+            text-align: center;
+            font-size: 11px;
+            margin-top: 4px;
+        }
+        .receipt-order-id {
+            text-align: center;
+            font-size: 10px;
+            color: #555;
+            margin-top: 8px;
+        }
     }
 
     @keyframes fadeIn {

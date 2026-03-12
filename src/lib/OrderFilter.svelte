@@ -4,6 +4,7 @@
     let {
         searchQuery = "",
         statusFilter = "all",
+        statusOptions = [{ value: "all", label: "Tüm Durumlar" }],
         invoiceFilter = "all",
         dateFilter = "all",
         onSearchChange,
@@ -12,14 +13,6 @@
         onDateChange,
         onClear,
     } = $props();
-
-    const statusOptions = [
-        { value: "all", label: "Tüm Durumlar" },
-        { value: "PREPARING", label: "Hazırlanıyor" },
-        { value: "PREPARED", label: "Hazır" },
-        { value: "DELIVERED", label: "Teslim Edildi" },
-        { value: "CANCELLED", label: "İptal" },
-    ];
 
     const invoiceOptions = [
         { value: "all", label: "Tüm Faturalar" },
@@ -65,7 +58,7 @@
             value={statusFilter}
             onchange={(e) => onStatusChange(e.target.value)}
         >
-            {#each statusOptions as opt}
+            {#each statusOptions as opt (opt.value)}
                 <option value={opt.value}>{opt.label}</option>
             {/each}
         </select>
@@ -76,7 +69,7 @@
             value={invoiceFilter}
             onchange={(e) => onInvoiceChange(e.target.value)}
         >
-            {#each invoiceOptions as opt}
+            {#each invoiceOptions as opt (opt.value)}
                 <option value={opt.value}>{opt.label}</option>
             {/each}
         </select>
@@ -88,7 +81,7 @@
             value={dateFilter}
             onchange={(e) => onDateChange(e.target.value)}
         >
-            {#each dateOptions as opt}
+            {#each dateOptions as opt (opt.value)}
                 <option value={opt.value}>{opt.label}</option>
             {/each}
         </select>
