@@ -4,23 +4,19 @@
         Plus,
         Minus,
         Trash2,
-        ClipboardList,
         Clock3,
         StickyNote,
         CircleAlert,
-        CheckCircle2,
+        Printer,
+        Download,
+        Upload,
     } from "lucide-svelte";
     import { onMount } from "svelte";
+    import InHousePrintPreview from "./InHousePrintPreview.svelte";
 
-    const RECEIPT_STORAGE_KEY = "vira_inhouse_receipts_v1";
+    const LEGACY_RECEIPT_STORAGE_KEY = "vira_inhouse_receipts_v1";
+    const TAB_STORAGE_KEY = "vira_inhouse_tabs_v2";
     const MENU_STORAGE_KEY = "vira_inhouse_menu_v1";
-
-    const KITCHEN_STATUS_FLOW = [
-        { key: "pending", label: "Bekliyor", className: "badge-warning" },
-        { key: "preparing", label: "Hazırlanıyor", className: "badge-info" },
-        { key: "ready", label: "Hazır", className: "badge-success" },
-        { key: "served", label: "Servis Edildi", className: "badge-served" },
-    ];
 
     const DEFAULT_MENU_CATALOG = [
         {
@@ -169,6 +165,7 @@
         }
 
         const usedCategoryIds = [];
+        const usedItemIds = [];
 
         const sanitizedCategories = rawCatalog
             .map((rawCategory, categoryIndex) => {
@@ -187,7 +184,6 @@
                 );
                 usedCategoryIds.push(categoryId);
 
-                const usedItemIds = [];
                 const items = Array.isArray(rawCategory.items)
                     ? rawCategory.items
                           .map((rawItem, itemIndex) => {
@@ -253,6 +249,13 @@
         return `line-${Date.now()}-${Math.random().toString(16).slice(2, 8)}`;
     }
 
+    function toEntityId(prefix) {
+        if (typeof crypto !== "undefined" && crypto.randomUUID) {
+            return `${prefix}-${crypto.randomUUID()}`;
+        }
+        return `${prefix}-${Date.now()}-${Math.random().toString(16).slice(2, 10)}`;
+    }
+
     let menuCatalog = $state(cloneMenuCatalog(DEFAULT_MENU_CATALOG));
     let selectedCategoryId = $state(DEFAULT_MENU_CATALOG[0].id);
     let isMenuEditMode = $state(false);
@@ -267,8 +270,12 @@
     let guestName = $state("");
     let receiptNote = $state("");
     let draftItems = $state([]);
-    let kitchenReceipts = $state([]);
+    let tabs = $state([]);
+    let activeTabId = $state(null);
     let draftError = $state("");
+    let backupError = $state("");
+    let showBillPreview = $state(false);
+    let billPreviewTab = $state(null);
 
     let activeCategory = $derived(
         menuCatalog.find((category) => category.id === selectedCategoryId) ||
@@ -281,6 +288,11 @@
     );
     let draftTotal = $derived(
         draftItems.reduce((sum, item) => sum + item.quantity * item.price, 0),
+    );
+    let openTabs = $derived(tabs.filter((tab) => tab.status === "open"));
+    let activeTab = $derived(
+        tabs.find((tab) => tab.id === activeTabId && tab.status === "open") ||
+            null,
     );
 
     function formatCurrency(amount) {
@@ -314,36 +326,21 @@
         return `${hours} sa önce`;
     }
 
-    function getStatusMeta(statusKey) {
-        return (
-            KITCHEN_STATUS_FLOW.find((status) => status.key === statusKey) ||
-            KITCHEN_STATUS_FLOW[0]
+    function calculateTabTotal(items) {
+        return (items || []).reduce(
+            (sum, item) => sum + item.quantity * item.price,
+            0,
         );
     }
 
-    function getNextStatus(statusKey) {
-        const currentIndex = KITCHEN_STATUS_FLOW.findIndex(
-            (status) => status.key === statusKey,
-        );
-
-        if (
-            currentIndex < 0 ||
-            currentIndex >= KITCHEN_STATUS_FLOW.length - 1
-        ) {
-            return null;
-        }
-
-        return KITCHEN_STATUS_FLOW[currentIndex + 1];
-    }
-
-    function persistKitchenReceipts(nextReceipts) {
-        kitchenReceipts = nextReceipts;
+    function persistTabs(nextTabs) {
+        tabs = nextTabs;
 
         if (typeof window === "undefined") {
             return;
         }
 
-        localStorage.setItem(RECEIPT_STORAGE_KEY, JSON.stringify(nextReceipts));
+        localStorage.setItem(TAB_STORAGE_KEY, JSON.stringify(nextTabs));
     }
 
     function persistMenuCatalog(nextCatalog) {
@@ -359,13 +356,13 @@
         }
     }
 
-    function sanitizeReceipt(rawReceipt) {
-        if (!rawReceipt || typeof rawReceipt !== "object") {
+    function sanitizeTab(rawTab) {
+        if (!rawTab || typeof rawTab !== "object") {
             return null;
         }
 
-        const safeItems = Array.isArray(rawReceipt.items)
-            ? rawReceipt.items
+        const safeItems = Array.isArray(rawTab.items)
+            ? rawTab.items
                   .filter((item) => item && item.name)
                   .map((item) => ({
                       lineId: item.lineId || toLineId(),
@@ -388,27 +385,29 @@
         }
 
         return {
-            id: rawReceipt.id || `SALON-${Date.now().toString().slice(-6)}`,
-            table: rawReceipt.table || "-",
-            guestName: rawReceipt.guestName || "",
-            note: rawReceipt.note || "",
-            createdAt: rawReceipt.createdAt || new Date().toISOString(),
-            status: getStatusMeta(rawReceipt.status).key,
+            id: rawTab.id || toEntityId("SALON"),
+            table: String(rawTab.table || "-").trim() || "-",
+            guestName: String(rawTab.guestName || "").trim(),
+            note: String(rawTab.note || "").trim(),
+            createdAt: rawTab.createdAt || new Date().toISOString(),
+            updatedAt: rawTab.updatedAt || rawTab.createdAt || new Date().toISOString(),
+            closedAt: rawTab.closedAt || null,
+            status: rawTab.status === "closed" ? "closed" : "open",
             items: safeItems,
-            total: Number(rawReceipt.total) || 0,
+            total: calculateTabTotal(safeItems),
         };
     }
 
-    function loadKitchenReceipts() {
+    function loadTabs() {
         if (typeof window === "undefined") {
             return [];
         }
 
         try {
-            const rawValue = localStorage.getItem(RECEIPT_STORAGE_KEY);
-            if (!rawValue) {
-                return [];
-            }
+            const rawValue =
+                localStorage.getItem(TAB_STORAGE_KEY) ||
+                localStorage.getItem(LEGACY_RECEIPT_STORAGE_KEY);
+            if (!rawValue) return [];
 
             const parsed = JSON.parse(rawValue);
             if (!Array.isArray(parsed)) {
@@ -416,7 +415,7 @@
             }
 
             return parsed
-                .map((receipt) => sanitizeReceipt(receipt))
+                .map((tab) => sanitizeTab(tab))
                 .filter(Boolean);
         } catch {
             return [];
@@ -530,7 +529,9 @@
             return;
         }
 
-        const usedIds = activeCategory.items.map((item) => item.id);
+        const usedIds = menuCatalog.flatMap((category) =>
+            category.items.map((item) => item.id),
+        );
         const itemId = ensureUniqueId(normalizeId(name) || "urun", usedIds);
         const ingredients = sanitizeIngredientList(newItemIngredients);
 
@@ -710,7 +711,8 @@
         );
     }
 
-    function clearDraft() {
+    function resetComposer() {
+        activeTabId = null;
         tableNumber = "";
         guestName = "";
         receiptNote = "";
@@ -718,7 +720,7 @@
         draftError = "";
     }
 
-    function createReceipt() {
+    function saveTabItems() {
         const normalizedTable = tableNumber.trim();
 
         if (!normalizedTable) {
@@ -731,53 +733,135 @@
             return;
         }
 
-        const createdAt = new Date().toISOString();
-        const receipt = {
-            id: `SALON-${Date.now().toString().slice(-6)}`,
-            table: normalizedTable,
-            guestName: guestName.trim(),
-            note: receiptNote.trim(),
-            createdAt,
-            status: "pending",
-            items: draftItems.map((item) => ({
-                lineId: item.lineId,
-                productId: item.productId,
-                name: item.name,
-                price: item.price,
-                quantity: item.quantity,
-                ingredients: [...item.ingredients],
-                removedIngredients: [...item.removedIngredients],
-                note: item.note.trim(),
-            })),
-            total: draftTotal,
-        };
+        const nextItems = draftItems.map((item) => ({
+            lineId: item.lineId,
+            productId: item.productId,
+            name: item.name,
+            price: item.price,
+            quantity: item.quantity,
+            ingredients: [...item.ingredients],
+            removedIngredients: [...item.removedIngredients],
+            note: item.note.trim(),
+        }));
+        const now = new Date().toISOString();
 
-        persistKitchenReceipts([receipt, ...kitchenReceipts]);
-        clearDraft();
-    }
-
-    function updateReceiptStatus(receiptId, statusKey) {
-        const status = getStatusMeta(statusKey).key;
-        persistKitchenReceipts(
-            kitchenReceipts.map((receipt) =>
-                receipt.id === receiptId ? { ...receipt, status } : receipt,
-            ),
-        );
-    }
-
-    function progressReceipt(receipt) {
-        const nextStatus = getNextStatus(receipt.status);
-        if (!nextStatus) {
-            return;
+        if (activeTab) {
+            const mergedItems = [...activeTab.items, ...nextItems];
+            persistTabs(
+                tabs.map((tab) =>
+                    tab.id === activeTab.id
+                        ? {
+                              ...tab,
+                              table: normalizedTable,
+                              guestName: guestName.trim(),
+                              note: receiptNote.trim(),
+                              items: mergedItems,
+                              total: calculateTabTotal(mergedItems),
+                              updatedAt: now,
+                          }
+                        : tab,
+                ),
+            );
+        } else {
+            const tab = {
+                id: toEntityId("SALON"),
+                table: normalizedTable,
+                guestName: guestName.trim(),
+                note: receiptNote.trim(),
+                createdAt: now,
+                updatedAt: now,
+                closedAt: null,
+                status: "open",
+                items: nextItems,
+                total: calculateTabTotal(nextItems),
+            };
+            persistTabs([tab, ...tabs]);
         }
 
-        updateReceiptStatus(receipt.id, nextStatus.key);
+        resetComposer();
     }
 
-    function archiveReceipt(receiptId) {
-        persistKitchenReceipts(
-            kitchenReceipts.filter((receipt) => receipt.id !== receiptId),
+    function openTabForEditing(tab) {
+        activeTabId = tab.id;
+        tableNumber = tab.table;
+        guestName = tab.guestName;
+        receiptNote = tab.note;
+        draftItems = [];
+        draftError = "";
+    }
+
+    function closeTab(tabId) {
+        persistTabs(
+            tabs.map((tab) =>
+                tab.id === tabId
+                    ? {
+                          ...tab,
+                          status: "closed",
+                          closedAt: new Date().toISOString(),
+                      }
+                    : tab,
+            ),
         );
+        if (activeTabId === tabId) {
+            resetComposer();
+        }
+    }
+
+    function printBill(tab) {
+        billPreviewTab = tab;
+        showBillPreview = true;
+    }
+
+    function exportBackup() {
+        if (typeof window === "undefined") return;
+
+        const payload = {
+            version: 1,
+            exportedAt: new Date().toISOString(),
+            menuCatalog,
+            tabs,
+        };
+        const blob = new Blob([JSON.stringify(payload, null, 2)], {
+            type: "application/json",
+        });
+        const url = URL.createObjectURL(blob);
+        const anchor = document.createElement("a");
+        anchor.href = url;
+        anchor.download = `vira-salon-backup-${new Date()
+            .toISOString()
+            .slice(0, 10)}.json`;
+        anchor.click();
+        URL.revokeObjectURL(url);
+        backupError = "";
+    }
+
+    async function importBackup(event) {
+        const [file] = event.currentTarget.files || [];
+        event.currentTarget.value = "";
+
+        if (!file) return;
+
+        try {
+            const parsed = JSON.parse(await file.text());
+            const nextMenu = sanitizeMenuCatalog(parsed.menuCatalog);
+            const nextTabs = Array.isArray(parsed.tabs)
+                ? parsed.tabs.map((tab) => sanitizeTab(tab)).filter(Boolean)
+                : [];
+
+            if (!nextTabs.length && !Array.isArray(parsed.tabs)) {
+                throw new Error("Yedek dosyasında geçerli adisyon verisi yok.");
+            }
+
+            persistMenuCatalog(nextMenu);
+            persistTabs(nextTabs);
+            resetComposer();
+            backupError = "";
+        } catch (error) {
+            backupError =
+                error instanceof Error
+                    ? error.message
+                    : "Yedek dosyası içe aktarılamadı.";
+        }
     }
 
     onMount(() => {
@@ -786,7 +870,7 @@
             selectedCategoryId = menuCatalog[0]?.id || "";
         }
 
-        kitchenReceipts = loadKitchenReceipts();
+        tabs = loadTabs();
     });
 </script>
 
@@ -1020,7 +1104,7 @@
 
         <article class="builder-panel card">
             <div class="panel-title-row">
-                <h3>Yeni Adisyon</h3>
+                <h3>{activeTab ? `Masa ${activeTab.table} Adisyonu` : "Yeni Adisyon"}</h3>
                 <span>{draftItemCount} ürün</span>
             </div>
 
@@ -1142,23 +1226,87 @@
                     <span>Toplam</span>
                     <strong>{formatCurrency(draftTotal)}</strong>
                 </div>
-                <button class="btn btn-primary" onclick={createReceipt}>
-                    Adisyon Fişi Oluştur
-                </button>
+                <div class="builder-actions">
+                    {#if activeTab}
+                        <button class="btn btn-secondary" onclick={resetComposer}>
+                            Yeni Adisyon
+                        </button>
+                    {/if}
+                    <button class="btn btn-primary" onclick={saveTabItems}>
+                        {activeTab ? "Adisyona Ürünleri Ekle" : "Adisyon Aç"}
+                    </button>
+                </div>
             </div>
+
+            {#if activeTab}
+                <div class="active-tab-summary">
+                    <div class="panel-title-row">
+                        <h4>Açık Adisyon</h4>
+                        <strong>{formatCurrency(activeTab.total)}</strong>
+                    </div>
+                    <div class="receipt-lines">
+                        {#each activeTab.items as item (item.lineId)}
+                            <div class="receipt-line">
+                                <div>
+                                    <p class="receipt-line-title">
+                                        {item.quantity}x {item.name}
+                                    </p>
+                                    {#if item.removedIngredients.length}
+                                        <p class="receipt-line-removed">
+                                            Çıkar: {item.removedIngredients.join(", ")}
+                                        </p>
+                                    {/if}
+                                    {#if item.note}
+                                        <p class="receipt-line-note">
+                                            Not: {item.note}
+                                        </p>
+                                    {/if}
+                                </div>
+                                <span>{formatCurrency(item.price * item.quantity)}</span>
+                            </div>
+                        {/each}
+                    </div>
+                </div>
+            {/if}
         </article>
     </div>
 
+    <section class="backup-actions card">
+        <div>
+            <h3>Yerel Yedek</h3>
+            <p>Menü ve adisyonları tek dosyada dışa aktar veya geri yükle.</p>
+        </div>
+        <div class="backup-buttons">
+            <button class="btn btn-secondary" onclick={exportBackup}>
+                <Download size={16} />
+                Dışa Aktar
+            </button>
+            <label class="btn btn-secondary import-label">
+                <Upload size={16} />
+                İçe Aktar
+                <input
+                    type="file"
+                    accept="application/json"
+                    onchange={importBackup}
+                />
+            </label>
+        </div>
+        {#if backupError}
+            <p class="draft-error">
+                <CircleAlert size={16} />
+                {backupError}
+            </p>
+        {/if}
+    </section>
+
     <section class="kitchen-board">
         <div class="panel-title-row">
-            <h3><ClipboardList size={20} /> Mutfak Takip</h3>
-            <span>{kitchenReceipts.length} aktif adisyon</span>
+            <h3>Açık Adisyonlar</h3>
+            <span>{openTabs.length} açık adisyon</span>
         </div>
 
         <div class="receipt-grid">
-            {#each kitchenReceipts as receipt (receipt.id)}
-                {@const statusMeta = getStatusMeta(receipt.status)}
-                {@const nextStatus = getNextStatus(receipt.status)}
+            {#each openTabs as receipt (receipt.id)}
                 <article class="receipt-card card">
                     <div class="receipt-card-head">
                         <div>
@@ -1170,9 +1318,7 @@
                                 {/if}
                             </p>
                         </div>
-                        <span class="badge {statusMeta.className}">
-                            {statusMeta.label}
-                        </span>
+                        <strong>{formatCurrency(receipt.total)}</strong>
                     </div>
 
                     <div class="receipt-card-meta">
@@ -1208,51 +1354,46 @@
                     {/if}
 
                     <div class="receipt-card-footer">
-                        <div class="status-actions">
-                            <select
-                                value={receipt.status}
-                                oninput={(event) =>
-                                    updateReceiptStatus(
-                                        receipt.id,
-                                        event.currentTarget.value,
-                                    )}
-                            >
-                                {#each KITCHEN_STATUS_FLOW as status (status.key)}
-                                    <option value={status.key}>
-                                        {status.label}
-                                    </option>
-                                {/each}
-                            </select>
-                            {#if nextStatus}
-                                <button
-                                    class="btn btn-secondary"
-                                    onclick={() => progressReceipt(receipt)}
-                                >
-                                    <CheckCircle2 size={14} />
-                                    {nextStatus.label}
-                                </button>
-                            {/if}
-                        </div>
-
-                        {#if receipt.status === "served"}
-                            <button
-                                class="btn btn-secondary archive-btn"
-                                onclick={() => archiveReceipt(receipt.id)}
-                            >
-                                <Trash2 size={14} />
-                                Arşivle
-                            </button>
-                        {/if}
+                        <button
+                            class="btn btn-secondary"
+                            onclick={() => openTabForEditing(receipt)}
+                        >
+                            Düzenle
+                        </button>
+                        <button
+                            class="btn btn-secondary"
+                            onclick={() => printBill(receipt)}
+                        >
+                            <Printer size={14} />
+                            Fiş Yazdır
+                        </button>
+                        <button
+                            class="btn btn-secondary archive-btn"
+                            onclick={() => closeTab(receipt.id)}
+                        >
+                            <Trash2 size={14} />
+                            Kapat
+                        </button>
                     </div>
                 </article>
             {:else}
                 <div class="empty-kitchen card">
-                    Henüz mutfağa gönderilen adisyon yok.
+                    Henüz açık adisyon yok.
                 </div>
             {/each}
         </div>
     </section>
 </section>
+
+{#if showBillPreview && billPreviewTab}
+    <InHousePrintPreview
+        tab={billPreviewTab}
+        onClose={() => {
+            showBillPreview = false;
+            billPreviewTab = null;
+        }}
+    />
+{/if}
 
 <style>
     .inhouse-receipts {
@@ -1481,8 +1622,7 @@
     }
 
     .field input,
-    .field textarea,
-    .status-actions select {
+    .field textarea {
         background: var(--color-surface-light);
         border: 1px solid var(--color-border);
         border-radius: var(--radius-sm);
@@ -1611,6 +1751,53 @@
         border-top: 1px solid var(--color-border);
     }
 
+    .builder-actions,
+    .backup-buttons {
+        display: flex;
+        gap: var(--space-sm);
+        flex-wrap: wrap;
+    }
+
+    .active-tab-summary {
+        display: flex;
+        flex-direction: column;
+        gap: var(--space-sm);
+        margin-top: var(--space-md);
+        padding: var(--space-md);
+        border: 1px solid var(--color-border);
+        border-radius: var(--radius-md);
+        background: rgba(255, 255, 255, 0.02);
+    }
+
+    .active-tab-summary h4 {
+        font-size: var(--font-size-md);
+    }
+
+    .backup-actions {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: var(--space-md);
+        flex-wrap: wrap;
+    }
+
+    .backup-actions p {
+        color: var(--color-text-muted);
+        font-size: var(--font-size-sm);
+    }
+
+    .import-label {
+        position: relative;
+        cursor: pointer;
+    }
+
+    .import-label input {
+        position: absolute;
+        inset: 0;
+        opacity: 0;
+        cursor: pointer;
+    }
+
     .total-box {
         display: flex;
         flex-direction: column;
@@ -1710,28 +1897,15 @@
 
     .receipt-card-footer {
         display: flex;
-        flex-direction: column;
+        flex-direction: row;
+        flex-wrap: wrap;
         gap: var(--space-sm);
-    }
-
-    .status-actions {
-        display: flex;
-        gap: var(--space-xs);
-    }
-
-    .status-actions select {
-        flex: 1;
     }
 
     .archive-btn {
         width: fit-content;
         color: var(--color-error);
         border: 1px solid rgba(255, 82, 82, 0.3);
-    }
-
-    .badge-served {
-        background: rgba(140, 140, 140, 0.2);
-        color: #d0d0d0;
     }
 
     @media (max-width: 1024px) {
@@ -1749,10 +1923,6 @@
         .builder-footer {
             flex-direction: column;
             align-items: stretch;
-        }
-
-        .status-actions {
-            flex-direction: column;
         }
 
         .category-inline-actions {

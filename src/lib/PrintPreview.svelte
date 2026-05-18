@@ -386,15 +386,22 @@
     }
 
     /* Print Styles */
-    @media print {
-        @page {
-            size: 80mm auto;
-            margin: 0;
-        }
+    @page {
+        margin: 0;
+    }
 
+    @media print {
         /* Hide everything */
         :global(body) * {
             visibility: hidden !important;
+        }
+
+        :global(html),
+        :global(body) {
+            margin: 0;
+            padding: 0;
+            width: 80mm;
+            background: #fff;
         }
 
         /* Show only the thermal receipt */
@@ -408,8 +415,9 @@
             position: absolute;
             top: 0;
             left: 0;
-            width: 72mm;
-            padding: 4mm;
+            width: 80mm;
+            box-sizing: border-box;
+            padding: 0 4mm;
             font-family: "Courier New", Courier, monospace;
             font-size: 12px;
             line-height: 1.4;
