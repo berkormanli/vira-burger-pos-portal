@@ -444,8 +444,8 @@
             return cloneMenuCatalog(DEFAULT_MENU_CATALOG);
         }
         try {
-            const categories = await pb.collection("menu_categories").getFullList({ sort: "order,-created" });
-            const items = await pb.collection("menu_items").getFullList({ sort: "-created" });
+            const categories = await pb.collection("menu_categories").getFullList({ sort: "order" });
+            const items = await pb.collection("menu_items").getFullList();
 
             if (categories.length === 0) {
                 await persistMenuCatalog(DEFAULT_MENU_CATALOG);

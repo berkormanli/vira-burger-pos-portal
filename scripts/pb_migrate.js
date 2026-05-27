@@ -19,7 +19,7 @@ async function runMigration() {
   
   try {
     console.log('Authenticating...');
-    await pb.admins.authWithPassword(email, password);
+    await pb.collection('_superusers').authWithPassword(email, password);
     console.log('Successfully authenticated as admin.');
 
     // 1. Create menu_categories collection
@@ -28,29 +28,16 @@ async function runMigration() {
       await pb.collections.create({
         name: 'menu_categories',
         type: 'base',
-        system: false,
-        schema: [
+        fields: [
           {
             name: 'name',
             type: 'text',
             required: true,
-            unique: false,
-            options: {
-              min: null,
-              max: null,
-              pattern: ''
-            }
           },
           {
             name: 'order',
             type: 'number',
             required: false,
-            unique: false,
-            options: {
-              min: null,
-              max: null,
-              noDecimal: false
-            }
           }
         ],
         listRule: '',
@@ -78,51 +65,31 @@ async function runMigration() {
       await pb.collections.create({
         name: 'menu_items',
         type: 'base',
-        system: false,
-        schema: [
+        fields: [
           {
             name: 'category',
             type: 'relation',
             required: true,
-            unique: false,
-            options: {
-              collectionId: collectionId,
-              cascadeDelete: true,
-              minSelect: null,
-              maxSelect: 1,
-              displayFields: null
-            }
+            collectionId: collectionId,
+            cascadeDelete: true,
+            maxSelect: 1,
           },
           {
             name: 'name',
             type: 'text',
             required: true,
-            unique: false,
-            options: {
-              min: null,
-              max: null,
-              pattern: ''
-            }
           },
           {
             name: 'price',
             type: 'number',
             required: true,
-            unique: false,
-            options: {
-              min: 0,
-              max: null,
-              noDecimal: false
-            }
+            min: 0,
           },
           {
             name: 'ingredients',
             type: 'json',
             required: false,
-            unique: false,
-            options: {
-              maxSize: 2000000
-            }
+            maxSize: 2000000,
           }
         ],
         listRule: '',
