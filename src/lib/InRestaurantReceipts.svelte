@@ -12,6 +12,7 @@
         Upload,
     } from "lucide-svelte";
     import { onMount } from "svelte";
+    import { pb } from "./pocketbase.js";
     import InHousePrintPreview from "./InHousePrintPreview.svelte";
 
     const LEGACY_RECEIPT_STORAGE_KEY = "vira_inhouse_receipts_v1";
@@ -343,16 +344,32 @@
         localStorage.setItem(TAB_STORAGE_KEY, JSON.stringify(nextTabs));
     }
 
-    function persistMenuCatalog(nextCatalog) {
+    async function persistMenuCatalog(nextCatalog) {
         const sanitizedCatalog = sanitizeMenuCatalog(nextCatalog);
-        menuCatalog = sanitizedCatalog;
+        try {
+            const existingItems = await pb.collection("menu_items").getFullList();
+            for (const item of existingItems) {
+                await pb.collection("menu_items").delete(item.id);
+            }
+            const existingCats = await pb.collection("menu_categories").getFullList();
+            for (const cat of existingCats) {
+                await pb.collection("menu_categories").delete(cat.id);
+            }
 
-        if (!sanitizedCatalog.some((entry) => entry.id === selectedCategoryId)) {
-            selectedCategoryId = sanitizedCatalog[0]?.id || "";
-        }
-
-        if (typeof window !== "undefined") {
-            localStorage.setItem(MENU_STORAGE_KEY, JSON.stringify(sanitizedCatalog));
+            for (let i = 0; i < sanitizedCatalog.length; i++) {
+                const cat = sanitizedCatalog[i];
+                const catRecord = await pb.collection("menu_categories").create({ name: cat.label, order: i });
+                for (const item of cat.items) {
+                    await pb.collection("menu_items").create({
+                        category: catRecord.id,
+                        name: item.name,
+                        price: item.price,
+                        ingredients: item.ingredients
+                    });
+                }
+            }
+        } catch(e) {
+            console.error("Error persisting catalog to PB", e);
         }
     }
 
@@ -422,20 +439,35 @@
         }
     }
 
-    function loadMenuCatalog() {
+    async function loadMenuCatalog() {
         if (typeof window === "undefined") {
             return cloneMenuCatalog(DEFAULT_MENU_CATALOG);
         }
-
         try {
-            const rawValue = localStorage.getItem(MENU_STORAGE_KEY);
-            if (!rawValue) {
-                return cloneMenuCatalog(DEFAULT_MENU_CATALOG);
+            const categories = await pb.collection("menu_categories").getFullList({ sort: "order,-created" });
+            const items = await pb.collection("menu_items").getFullList({ sort: "-created" });
+
+            if (categories.length === 0) {
+                await persistMenuCatalog(DEFAULT_MENU_CATALOG);
+                return await loadMenuCatalog();
             }
 
-            const parsed = JSON.parse(rawValue);
-            return sanitizeMenuCatalog(parsed);
-        } catch {
+            const pbCatalog = categories.map((cat) => ({
+                id: cat.id,
+                label: cat.name,
+                items: items
+                    .filter((item) => item.category === cat.id)
+                    .map((item) => ({
+                        id: item.id,
+                        name: item.name,
+                        price: item.price,
+                        ingredients: item.ingredients || [],
+                    })),
+            }));
+            
+            return sanitizeMenuCatalog(pbCatalog);
+        } catch (error) {
+            console.error("PocketBase load error:", error);
             return cloneMenuCatalog(DEFAULT_MENU_CATALOG);
         }
     }
@@ -446,56 +478,43 @@
         itemError = "";
     }
 
-    function updateActiveCategoryLabel(nextValue) {
-        if (!activeCategory) {
-            return;
-        }
-
+    async function updateActiveCategoryLabel(nextValue) {
+        if (!activeCategory) return;
         const label = String(nextValue || "").trim();
         if (!label) {
             categoryError = "Kategori adı boş olamaz.";
             return;
         }
 
-        categoryError = "";
-        persistMenuCatalog(
-            menuCatalog.map((category) =>
-                category.id === activeCategory.id
-                    ? { ...category, label }
-                    : category,
-            ),
-        );
+        try {
+            await pb.collection("menu_categories").update(activeCategory.id, { name: label });
+            categoryError = "";
+            menuCatalog = await loadMenuCatalog();
+        } catch(e) {
+            categoryError = "Kategori güncellenemedi.";
+        }
     }
 
-    function addMenuCategory() {
+    async function addMenuCategory() {
         const label = newCategoryLabel.trim();
         if (!label) {
             categoryError = "Yeni kategori adı gerekli.";
             return;
         }
 
-        const usedIds = menuCatalog.map((category) => category.id);
-        const nextId = ensureUniqueId(normalizeId(label) || "kategori", usedIds);
-
-        persistMenuCatalog([
-            ...menuCatalog,
-            {
-                id: nextId,
-                label,
-                items: [],
-            },
-        ]);
-
-        selectedCategoryId = nextId;
-        newCategoryLabel = "";
-        categoryError = "";
+        try {
+            const record = await pb.collection("menu_categories").create({ name: label, order: menuCatalog.length });
+            newCategoryLabel = "";
+            categoryError = "";
+            menuCatalog = await loadMenuCatalog();
+            selectedCategoryId = record.id;
+        } catch(e) {
+            categoryError = "Kategori eklenemedi.";
+        }
     }
 
-    function removeActiveCategory() {
-        if (!activeCategory) {
-            return;
-        }
-
+    async function removeActiveCategory() {
+        if (!activeCategory) return;
         if (menuCatalog.length <= 1) {
             categoryError = "En az bir kategori kalmalı.";
             return;
@@ -505,16 +524,18 @@
             return;
         }
 
-        persistMenuCatalog(
-            menuCatalog.filter((category) => category.id !== activeCategory.id),
-        );
-        categoryError = "";
+        try {
+            await pb.collection("menu_categories").delete(activeCategory.id);
+            categoryError = "";
+            menuCatalog = await loadMenuCatalog();
+            selectedCategoryId = menuCatalog[0]?.id || "";
+        } catch(e) {
+            categoryError = "Kategori silinemedi.";
+        }
     }
 
-    function addMenuProduct() {
-        if (!activeCategory) {
-            return;
-        }
+    async function addMenuProduct() {
+        if (!activeCategory) return;
 
         const name = newItemName.trim();
         const numericPrice = Number(newItemPrice);
@@ -529,121 +550,79 @@
             return;
         }
 
-        const usedIds = menuCatalog.flatMap((category) =>
-            category.items.map((item) => item.id),
-        );
-        const itemId = ensureUniqueId(normalizeId(name) || "urun", usedIds);
         const ingredients = sanitizeIngredientList(newItemIngredients);
 
-        persistMenuCatalog(
-            menuCatalog.map((category) =>
-                category.id === activeCategory.id
-                    ? {
-                          ...category,
-                          items: [
-                              ...category.items,
-                              {
-                                  id: itemId,
-                                  name,
-                                  price: numericPrice,
-                                  ingredients,
-                              },
-                          ],
-                      }
-                    : category,
-            ),
-        );
-
-        newItemName = "";
-        newItemPrice = "";
-        newItemIngredients = "";
-        itemError = "";
+        try {
+            await pb.collection("menu_items").create({
+                category: activeCategory.id,
+                name,
+                price: numericPrice,
+                ingredients
+            });
+            newItemName = "";
+            newItemPrice = "";
+            newItemIngredients = "";
+            itemError = "";
+            menuCatalog = await loadMenuCatalog();
+        } catch(e) {
+            itemError = "Ürün eklenemedi.";
+        }
     }
 
-    function updateMenuProductName(categoryId, itemId, nextValue) {
+    async function updateMenuProductName(categoryId, itemId, nextValue) {
         const name = String(nextValue || "").trim();
-
         if (!name) {
             itemError = "Ürün adı boş olamaz.";
             return;
         }
 
-        itemError = "";
-        persistMenuCatalog(
-            menuCatalog.map((category) =>
-                category.id === categoryId
-                    ? {
-                          ...category,
-                          items: category.items.map((item) =>
-                              item.id === itemId ? { ...item, name } : item,
-                          ),
-                      }
-                    : category,
-            ),
-        );
+        try {
+            await pb.collection("menu_items").update(itemId, { name });
+            itemError = "";
+            menuCatalog = await loadMenuCatalog();
+        } catch(e) {
+            itemError = "Ürün adı güncellenemedi.";
+        }
     }
 
-    function updateMenuProductPrice(categoryId, itemId, nextValue) {
+    async function updateMenuProductPrice(categoryId, itemId, nextValue) {
         const numericPrice = Number(nextValue);
-
         if (!Number.isFinite(numericPrice) || numericPrice < 0) {
             itemError = "Fiyat 0 veya daha büyük olmalı.";
             return;
         }
 
-        itemError = "";
-        persistMenuCatalog(
-            menuCatalog.map((category) =>
-                category.id === categoryId
-                    ? {
-                          ...category,
-                          items: category.items.map((item) =>
-                              item.id === itemId
-                                  ? { ...item, price: numericPrice }
-                                  : item,
-                          ),
-                      }
-                    : category,
-            ),
-        );
+        try {
+            await pb.collection("menu_items").update(itemId, { price: numericPrice });
+            itemError = "";
+            menuCatalog = await loadMenuCatalog();
+        } catch(e) {
+            itemError = "Fiyat güncellenemedi.";
+        }
     }
 
-    function updateMenuProductIngredients(categoryId, itemId, rawIngredients) {
+    async function updateMenuProductIngredients(categoryId, itemId, rawIngredients) {
         const ingredients = sanitizeIngredientList(rawIngredients);
-
-        persistMenuCatalog(
-            menuCatalog.map((category) =>
-                category.id === categoryId
-                    ? {
-                          ...category,
-                          items: category.items.map((item) =>
-                              item.id === itemId
-                                  ? { ...item, ingredients }
-                                  : item,
-                          ),
-                      }
-                    : category,
-            ),
-        );
+        try {
+            await pb.collection("menu_items").update(itemId, { ingredients });
+            menuCatalog = await loadMenuCatalog();
+        } catch(e) {
+            console.error("Ingredients update failed", e);
+        }
     }
 
-    function removeMenuProduct(categoryId, itemId) {
+    async function removeMenuProduct(categoryId, itemId) {
         if (!confirm("Ürünü menüden silmek istiyor musunuz?")) {
             return;
         }
 
-        persistMenuCatalog(
-            menuCatalog.map((category) =>
-                category.id === categoryId
-                    ? {
-                          ...category,
-                          items: category.items.filter((item) => item.id !== itemId),
-                      }
-                    : category,
-            ),
-        );
-
-        draftItems = draftItems.filter((item) => item.productId !== itemId);
+        try {
+            await pb.collection("menu_items").delete(itemId);
+            draftItems = draftItems.filter((item) => item.productId !== itemId);
+            menuCatalog = await loadMenuCatalog();
+        } catch(e) {
+            console.error("Product deletion failed", e);
+        }
     }
 
     function addMenuItem(menuItem) {
@@ -852,7 +831,7 @@
                 throw new Error("Yedek dosyasında geçerli adisyon verisi yok.");
             }
 
-            persistMenuCatalog(nextMenu);
+            await persistMenuCatalog(nextMenu);
             persistTabs(nextTabs);
             resetComposer();
             backupError = "";
@@ -864,8 +843,8 @@
         }
     }
 
-    onMount(() => {
-        menuCatalog = loadMenuCatalog();
+    onMount(async () => {
+        menuCatalog = await loadMenuCatalog();
         if (!menuCatalog.some((category) => category.id === selectedCategoryId)) {
             selectedCategoryId = menuCatalog[0]?.id || "";
         }
