@@ -1,5 +1,6 @@
 <script>
     import { Lock, User, LogIn, AlertCircle } from "lucide-svelte";
+    import { pb } from "./pocketbase.js";
 
     let { onLogin } = $props();
 
@@ -28,6 +29,13 @@
                 throw new Error(data.error || "Giriş başarısız");
             }
 
+            try {
+                await pb.collection('_superusers').authWithPassword(username, password);
+            } catch (err) {
+                console.error("PocketBase auth failed:", err);
+                throw new Error("Veritabanı yetkilendirmesi başarısız. Lütfen bilgilerinizi kontrol edin.");
+            }
+
             // Store token
             localStorage.setItem("auth_token", data.token);
             localStorage.setItem("user", JSON.stringify(data.user));
@@ -37,6 +45,13 @@
             error = e.message;
             // For demo: accept any credentials
             if (username && password) {
+                try {
+                    await pb.collection('_superusers').authWithPassword(username, password);
+                } catch (err) {
+                    console.error("PocketBase demo auth failed:", err);
+                    return; // Stop demo login if PB auth fails so they see the error
+                }
+                
                 localStorage.setItem("auth_token", "demo-token");
                 localStorage.setItem(
                     "user",

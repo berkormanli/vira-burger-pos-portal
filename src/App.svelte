@@ -12,6 +12,7 @@
   import InvoiceHistory from "./lib/InvoiceHistory.svelte";
   import PrintPreview from "./lib/PrintPreview.svelte";
   import InRestaurantReceipts from "./lib/InRestaurantReceipts.svelte";
+  import { pb } from "./lib/pocketbase.js";
   import { onMount } from "svelte";
   import {
     buildStatusFilterOptions,
@@ -201,6 +202,7 @@
   function handleLogout() {
     localStorage.removeItem("auth_token");
     localStorage.removeItem("user");
+    pb.authStore.clear();
     user = null;
     isAuthenticated = false;
     orders = [];
