@@ -1,7 +1,7 @@
 import PocketBase from 'pocketbase';
 import readline from 'readline';
 
-const pb = new PocketBase('https://pocketbase.viraburger.com');
+const pb = new PocketBase('https://pocketbase.pulsarsoftwares.com');
 
 const rl = readline.createInterface({
   input: process.stdin,
