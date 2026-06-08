@@ -10,102 +10,170 @@ const rl = readline.createInterface({
 
 const question = (query) => new Promise((resolve) => rl.question(query, resolve));
 
+async function getOrCreateCollection(schema) {
+  const existing = await pb.collections
+    .getFirstListItem(`name="${schema.name}"`)
+    .catch(() => null);
+
+  if (existing) {
+    console.log(`! ${schema.name} already exists, skipping create.`);
+    return existing;
+  }
+
+  const created = await pb.collections.create(schema);
+  console.log(`✓ ${schema.name} created.`);
+  return created;
+}
+
+async function ensureField(collection, fieldDef) {
+  const hasField = (collection.fields || []).some((f) => f.name === fieldDef.name);
+  if (hasField) {
+    console.log(`! ${collection.name}.${fieldDef.name} already exists, skipping.`);
+    return collection;
+  }
+  const updated = await pb.collections.update(collection.id, {
+    fields: [...(collection.fields || []), fieldDef],
+  });
+  console.log(`✓ ${collection.name}.${fieldDef.name} added.`);
+  return updated;
+}
+
+async function ensureRestaurantRecord(name) {
+  const existing = await pb.collection('restaurants')
+    .getFirstListItem(`name="${name.replace(/"/g, '\\"')}"`)
+    .catch(() => null);
+  if (existing) {
+    console.log(`! restaurants/${name} already exists (id=${existing.id}), skipping.`);
+    return existing;
+  }
+  const created = await pb.collection('restaurants').create({ name });
+  console.log(`✓ restaurants/${name} created (id=${created.id}).`);
+  return created;
+}
+
 async function runMigration() {
   console.log('--- PocketBase Menu Migration ---');
   console.log('This script will create the necessary collections for the menu system.');
-  
+
   const email = process.env.PB_ADMIN_EMAIL || await question('Admin Email: ');
   const password = process.env.PB_ADMIN_PASSWORD || await question('Admin Password: ');
-  
+
   try {
     console.log('Authenticating...');
     await pb.collection('_superusers').authWithPassword(email, password);
     console.log('Successfully authenticated as admin.');
 
-    // 1. Create menu_categories collection
+    // 1. Create restaurants collection (must exist before menu_categories.restaurant can reference it)
+    console.log('\nCreating restaurants collection...');
+    const restaurants = await getOrCreateCollection({
+      name: 'restaurants',
+      type: 'base',
+      fields: [
+        {
+          name: 'name',
+          type: 'text',
+          required: true,
+        },
+        {
+          name: 'slug',
+          type: 'text',
+          required: false,
+        },
+      ],
+      listRule: '',
+      viewRule: '',
+      createRule: null,
+      updateRule: null,
+      deleteRule: null,
+    });
+
+    // 2. Seed the two restaurants (idempotent via name lookup)
+    console.log('\nSeeding restaurants...');
+    await ensureRestaurantRecord('Vira Burger 1');
+    await ensureRestaurantRecord('Vira Burger 2');
+
+    // 3. Create menu_categories collection
     console.log('\nCreating menu_categories collection...');
-    try {
-      await pb.collections.create({
-        name: 'menu_categories',
-        type: 'base',
-        fields: [
-          {
-            name: 'name',
-            type: 'text',
-            required: true,
-          },
-          {
-            name: 'order',
-            type: 'number',
-            required: false,
-          }
-        ],
-        listRule: '',
-        viewRule: '',
-        createRule: null,
-        updateRule: null,
-        deleteRule: null,
-      });
-      console.log('✓ menu_categories created.');
-    } catch (err) {
-      if (err.data?.data?.name?.code === 'validation_invalid_name' || err.data?.message?.includes('already exists') || err.response?.code === 400) {
-        console.log('! menu_categories might already exist or validation failed.', err.data?.data);
-      } else {
-        throw err;
-      }
-    }
+    const categories = await getOrCreateCollection({
+      name: 'menu_categories',
+      type: 'base',
+      fields: [
+        {
+          name: 'name',
+          type: 'text',
+          required: true,
+        },
+        {
+          name: 'order',
+          type: 'number',
+          required: false,
+        }
+      ],
+      listRule: '',
+      viewRule: '',
+      createRule: null,
+      updateRule: null,
+      deleteRule: null,
+    });
 
-    // 2. Create menu_items collection
+    // 4. Add optional restaurant relation to menu_categories
+    console.log('\nAdding restaurant relation to menu_categories...');
+    await ensureField(categories, {
+      name: 'restaurant',
+      type: 'relation',
+      required: false,
+      collectionId: restaurants.id,
+      cascadeDelete: false,
+      maxSelect: 1,
+    });
+
+    // 5. Create menu_items collection
     console.log('\nCreating menu_items collection...');
-    try {
-      // First get the categories collection to reference it
-      const categoriesCollection = await pb.collections.getFirstListItem('name="menu_categories"').catch(() => null);
-      const collectionId = categoriesCollection ? categoriesCollection.id : undefined;
-
-      await pb.collections.create({
-        name: 'menu_items',
-        type: 'base',
-        fields: [
-          {
-            name: 'category',
-            type: 'relation',
-            required: true,
-            collectionId: collectionId,
-            cascadeDelete: true,
-            maxSelect: 1,
-          },
-          {
-            name: 'name',
-            type: 'text',
-            required: true,
-          },
-          {
-            name: 'price',
-            type: 'number',
-            required: true,
-            min: 0,
-          },
-          {
-            name: 'ingredients',
-            type: 'json',
-            required: false,
-            maxSize: 2000000,
-          }
-        ],
-        listRule: '',
-        viewRule: '',
-        createRule: null,
-        updateRule: null,
-        deleteRule: null,
-      });
-      console.log('✓ menu_items created.');
-    } catch (err) {
-      if (err.data?.data?.name?.code === 'validation_invalid_name' || err.data?.message?.includes('already exists') || err.response?.code === 400) {
-        console.log('! menu_items might already exist or validation failed.', err.data?.data);
-      } else {
-        throw err;
-      }
-    }
+    await getOrCreateCollection({
+      name: 'menu_items',
+      type: 'base',
+      fields: [
+        {
+          name: 'category',
+          type: 'relation',
+          required: true,
+          collectionId: categories.id,
+          cascadeDelete: true,
+          maxSelect: 1,
+        },
+        {
+          name: 'name',
+          type: 'text',
+          required: true,
+        },
+        {
+          name: 'price',
+          type: 'number',
+          required: true,
+          min: 0,
+        },
+        {
+          name: 'ingredients',
+          type: 'json',
+          required: false,
+          maxSize: 2000000,
+        },
+        {
+          name: 'image',
+          type: 'file',
+          required: false,
+          maxSelect: 1,
+          maxSize: 5242880,
+          mimeTypes: ['image/png', 'image/jpeg', 'image/webp'],
+          thumbs: ['100x100', '300x300'],
+        }
+      ],
+      listRule: '',
+      viewRule: '',
+      createRule: null,
+      updateRule: null,
+      deleteRule: null,
+    });
 
     console.log('\nMigration completed successfully!');
 

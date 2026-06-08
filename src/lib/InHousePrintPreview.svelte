@@ -1,7 +1,7 @@
 <script>
     import { Printer, X } from "lucide-svelte";
 
-    let { tab, onClose } = $props();
+    let { tab, partial = false, onClose } = $props();
 
     function formatCurrency(amount) {
         return new Intl.NumberFormat("tr-TR", {
@@ -25,7 +25,7 @@
 <div class="modal-overlay" onclick={onClose}>
     <div class="modal-content card" onclick={(event) => event.stopPropagation()}>
         <div class="modal-header">
-            <h2>Adisyon Fişi</h2>
+            <h2>{partial ? "Kısmi Ödeme Fişi" : "Adisyon Fişi"}</h2>
             <button class="btn btn-icon btn-secondary" onclick={onClose}>
                 <X size={20} />
             </button>
@@ -35,7 +35,7 @@
             <div class="receipt-preview-on-screen">
                 <div class="receipt-header">
                     <h3>VIRA BURGER</h3>
-                    <p>Salon Adisyon</p>
+                    <p>{partial ? "Kısmi Ödeme" : "Salon Adisyon"}</p>
                 </div>
 
                 <div class="receipt-info">
@@ -45,6 +45,9 @@
                         <div><span>Müşteri:</span> <strong>{tab.guestName}</strong></div>
                     {/if}
                     <div><span>Açılış:</span> <strong>{formatDate(tab.createdAt)}</strong></div>
+                    {#if partial && tab.paidReceiptId}
+                        <div><span>Makbuz:</span> <strong>{tab.paidReceiptId}</strong></div>
+                    {/if}
                 </div>
 
                 <div class="receipt-items">
@@ -70,7 +73,7 @@
                 {/if}
 
                 <div class="receipt-total">
-                    <span>TOPLAM</span>
+                    <span>{partial ? "KISMİ ÖDEME" : "TOPLAM"}</span>
                     <strong>{formatCurrency(tab.total)}</strong>
                 </div>
             </div>
@@ -89,7 +92,7 @@
 <div id="inhouse-thermal-receipt">
     <div class="center">
         <strong>VIRA BURGER</strong><br />
-        Salon Adisyon
+        {partial ? "Kısmi Ödeme" : "Salon Adisyon"}
     </div>
     <hr />
     <div>Adisyon: {tab.id}</div>
@@ -98,6 +101,9 @@
         <div>Müşteri: {tab.guestName}</div>
     {/if}
     <div>Açılış: {formatDate(tab.createdAt)}</div>
+    {#if partial && tab.paidReceiptId}
+        <div>Makbuz: {tab.paidReceiptId}</div>
+    {/if}
     <hr />
     {#each tab.items as item (item.lineId)}
         <div class="thermal-line">
@@ -117,7 +123,7 @@
     {/if}
     <hr />
     <div class="thermal-line total">
-        <strong>TOPLAM</strong>
+        <strong>{partial ? "KISMİ ÖDEME" : "TOPLAM"}</strong>
         <strong>{formatCurrency(tab.total)}</strong>
     </div>
 </div>
