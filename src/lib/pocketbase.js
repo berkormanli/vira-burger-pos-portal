@@ -1,5 +1,20 @@
-import PocketBase from 'pocketbase';
+import PocketBase from "pocketbase";
+import { settings } from "./settings.svelte.js";
 
-export const pb = new PocketBase(import.meta.env.VITE_POCKETBASE_URL || 'https://pocketbase.pulsarsoftwares.com');
+/**
+ * A single PocketBase client for the terminal. The base URL is editable in
+ * Ayarlar, so it is kept in sync with the stored settings.
+ */
+export const pb = new PocketBase(
+  (settings.pocketbaseUrl || "http://127.0.0.1:8090").replace(/\/+$/, ""),
+);
 
-// Optional: you can export auth state or other helpers here if needed.
+export function syncPocketBaseUrl() {
+  const url = String(settings.pocketbaseUrl || "").trim().replace(/\/+$/, "");
+  if (!url) return;
+  if (url !== pb.baseUrl) {
+    pb.baseUrl = url;
+    // The stored token belongs to the previous server.
+    pb.authStore.clear();
+  }
+}

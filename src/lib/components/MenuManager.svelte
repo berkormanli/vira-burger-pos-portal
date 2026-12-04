@@ -1,0 +1,659 @@
+<script>
+  import {
+    Plus,
+    Trash2,
+    Pencil,
+    Save,
+    CircleAlert,
+    Upload,
+    Download,
+    RefreshCw,
+    ImageOff,
+  } from "lucide-svelte";
+  import {
+    menu,
+    itemsOfCategory,
+    itemImageUrl,
+    createCategory,
+    renameCategory,
+    deleteCategory,
+    createItem,
+    updateItem,
+    deleteItem,
+    uploadItemImage,
+    removeItemImage,
+    seedDefaultMenu,
+  } from "../menu.svelte.js";
+  import { pushToast } from "../pos.svelte.js";
+  import { formatCurrency } from "../format.js";
+
+  let { onReloadMenu } = $props();
+
+  let activeCategoryId = $state("");
+  let categoryDraft = $state("");
+  let categoryRename = $state("");
+  let renamingId = $state("");
+  let itemDraft = $state({ name: "", price: "", ingredients: "" });
+  let editing = $state(null);
+  let busy = $state(false);
+  let error = $state("");
+
+  let activeCategory = $derived(
+    menu.categories.find((category) => category.id === activeCategoryId) ||
+      menu.categories[0] ||
+      null,
+  );
+
+  let items = $derived(activeCategory ? itemsOfCategory(activeCategory.id) : []);
+
+  $effect(() => {
+    if (!activeCategoryId && menu.categories.length) {
+      activeCategoryId = menu.categories[0].id;
+    }
+  });
+
+  async function run(action, successMessage) {
+    busy = true;
+    error = "";
+    try {
+      await action();
+      if (successMessage) pushToast(successMessage, "success");
+      return true;
+    } catch (err) {
+      error = err?.message || "İşlem tamamlanamadı.";
+      pushToast(error, "error");
+      return false;
+    } finally {
+      busy = false;
+    }
+  }
+
+  async function handleAddCategory() {
+    const ok = await run(() => createCategory(categoryDraft), "Kategori eklendi.");
+    if (ok) categoryDraft = "";
+  }
+
+  async function handleRenameCategory() {
+    const ok = await run(
+      () => renameCategory(renamingId, categoryRename),
+      "Kategori güncellendi.",
+    );
+    if (ok) {
+      renamingId = "";
+      categoryRename = "";
+    }
+  }
+
+  async function handleDeleteCategory(category) {
+    if (!confirm(`"${category.name}" kategorisi silinsin mi? Ürünleri de silinir.`)) {
+      return;
+    }
+    await run(() => deleteCategory(category.id), "Kategori silindi.");
+  }
+
+  async function handleAddItem() {
+    if (!activeCategory) return;
+    const ok = await run(
+      () =>
+        createItem({
+          categoryId: activeCategory.id,
+          name: itemDraft.name,
+          price: itemDraft.price,
+          ingredients: itemDraft.ingredients,
+        }),
+      "Ürün eklendi.",
+    );
+    if (ok) itemDraft = { name: "", price: "", ingredients: "" };
+  }
+
+  function startEdit(item) {
+    editing = {
+      id: item.id,
+      name: item.name,
+      price: String(item.price ?? 0),
+      ingredients: (item.ingredients || []).join(", "),
+    };
+  }
+
+  async function saveEdit() {
+    const ok = await run(
+      () =>
+        updateItem(editing.id, {
+          name: editing.name,
+          price: editing.price,
+          ingredients: editing.ingredients,
+        }),
+      "Ürün güncellendi.",
+    );
+    if (ok) editing = null;
+  }
+
+  async function handleDeleteItem(item) {
+    if (!confirm(`"${item.name}" silinsin mi?`)) return;
+    await run(() => deleteItem(item.id), "Ürün silindi.");
+  }
+
+  async function handleImage(event, item) {
+    const file = event.currentTarget.files?.[0];
+    if (!file) return;
+    await run(() => uploadItemImage(item.id, file), "Ürün resmi yüklendi.");
+    event.currentTarget.value = "";
+  }
+
+  async function handleSeed() {
+    if (!confirm("Bu restoranın menüsü verilen varsayılan menüyle değiştirilsin mi?")) {
+      return;
+    }
+    await run(seedDefaultMenu, "Varsayılan menü aktarıldı.");
+  }
+</script>
+
+<section class="manager">
+  <header class="manager-head">
+    <div class="head-meta">
+      <span class="status {menu.offline ? "late" : "ready"}">
+        {menu.offline ? "Çevrimdışı" : "PocketBase bağlı"}
+      </span>
+      <span class="muted">
+        {menu.categories.length} kategori · {menu.items.length} ürün
+      </span>
+    </div>
+    <div class="head-actions">
+      <button class="btn outline" onclick={handleSeed} disabled={busy}>
+        <Download size={16} />
+        Varsayılan menüyü aktar
+      </button>
+    </div>
+  </header>
+
+  {#if error}
+    <p class="manager-error" role="alert">
+      <CircleAlert size={16} />
+      {error}
+    </p>
+  {/if}
+
+  <div class="manager-grid">
+    {#if menu.offline}
+      <div class="card offline-card">
+        <div class="empty">
+          <span class="mark"><CircleAlert size={22} /></span>
+          <strong>PocketBase'e ulaşılamadı</strong>
+          <p>
+            Menü düzenlemek için bağlantı gerekir. Ayarlardaki adresi kontrol edip
+            yeniden deneyin.
+          </p>
+          <button class="pill soft sm" onclick={onReloadMenu}>
+            <RefreshCw size={14} />
+            Yeniden dene
+          </button>
+        </div>
+      </div>
+    {:else}
+    <section class="card category-panel">
+      <h2 class="panel-title">Kategoriler</h2>
+
+      <ul class="category-list">
+        {#each menu.categories as category (category.id)}
+          <li class:selected={activeCategory?.id === category.id}>
+            {#if renamingId === category.id}
+              <div class="rename-row">
+                <input
+                  class="input"
+                  type="text"
+                  bind:value={categoryRename}
+                  aria-label="Kategori adı"
+                />
+                <button class="btn icon primary" onclick={handleRenameCategory} aria-label="Kaydet">
+                  <Save size={16} />
+                </button>
+                <button
+                  class="btn icon"
+                  onclick={() => {
+                    renamingId = "";
+                    categoryRename = "";
+                  }}
+                  aria-label="Vazgeç"
+                >
+                  ×
+                </button>
+              </div>
+            {:else}
+              <button
+                class="category-name"
+                onclick={() => (activeCategoryId = category.id)}
+              >
+                {category.name}
+                <span class="count">{itemsOfCategory(category.id).length}</span>
+              </button>
+              <div class="category-actions">
+                <button
+                  class="btn icon"
+                  onclick={() => {
+                    renamingId = category.id;
+                    categoryRename = category.name;
+                  }}
+                  aria-label="{category.name} kategorisini yeniden adlandır"
+                >
+                  <Pencil size={14} />
+                </button>
+                <button
+                  class="btn icon danger"
+                  onclick={() => handleDeleteCategory(category)}
+                  aria-label="{category.name} kategorisini sil"
+                >
+                  <Trash2 size={14} />
+                </button>
+              </div>
+            {/if}
+          </li>
+        {/each}
+      </ul>
+
+      <div class="add-row">
+        <input
+          class="input"
+          type="text"
+          placeholder="Yeni kategori adı"
+          bind:value={categoryDraft}
+          onkeydown={(event) => event.key === "Enter" && handleAddCategory()}
+        />
+        <button class="pill soft sm" onclick={handleAddCategory} disabled={busy}>
+          <Plus size={14} />
+          Ekle
+        </button>
+      </div>
+    </section>
+
+    <section class="card item-panel">
+      <h2 class="panel-title">
+        {activeCategory ? activeCategory.name : "Ürünler"}
+        {#if activeCategory}
+          <span class="muted">{items.length} ürün</span>
+        {/if}
+      </h2>
+
+      {#if !activeCategory}
+        <div class="empty">
+          <span class="mark"><Trash2 size={22} /></span>
+          <strong>Kategori yok</strong>
+          <p>Önce soldaki listeden bir kategori oluşturun.</p>
+        </div>
+      {:else}
+        <ul class="item-list">
+          {#each items as item (item.id)}
+            <li class="item-row">
+              <div class="item-media">
+                {#if itemImageUrl(item)}
+                  <img src={itemImageUrl(item)} alt={item.name} width="72" height="72" />
+                {:else}
+                  <span class="media-fallback" aria-hidden="true">
+                    <ImageOff size={16} />
+                  </span>
+                {/if}
+              </div>
+
+              {#if editing?.id === item.id}
+                <div class="item-edit">
+                  <div class="edit-grid">
+                    <label class="field">
+                      <span>Ürün adı</span>
+                      <input class="input" type="text" bind:value={editing.name} />
+                    </label>
+                    <label class="field">
+                      <span>Fiyat (TRY)</span>
+                      <input
+                        class="input"
+                        type="number"
+                        min="0"
+                        step="1"
+                        bind:value={editing.price}
+                      />
+                    </label>
+                  </div>
+                  <label class="field">
+                    <span>Malzemeler (virgülle ayır)</span>
+                    <textarea
+                      class="textarea"
+                      rows="2"
+                      bind:value={editing.ingredients}
+                    ></textarea>
+                  </label>
+                  <div class="edit-actions">
+                    <button class="pill soft sm" onclick={saveEdit} disabled={busy}>
+                      <Save size={14} />
+                      Kaydet
+                    </button>
+                    <button class="pill muted sm" onclick={() => (editing = null)}>
+                      Vazgeç
+                    </button>
+                  </div>
+                </div>
+              {:else}
+                <div class="item-body">
+                  <strong>{item.name}</strong>
+                  <p class="item-desc">
+                    {(item.ingredients || []).join(" · ") || "Malzeme girilmemiş"}
+                  </p>
+                  <span class="item-price">{formatCurrency(item.price)}</span>
+                </div>
+
+                <div class="item-actions">
+                  <label class="btn icon" title="Resim yükle" aria-label="Resim yükle">
+                    <Upload size={15} />
+                    <input
+                      class="visually-hidden"
+                      type="file"
+                      accept="image/png,image/jpeg,image/webp"
+                      onchange={(event) => handleImage(event, item)}
+                    />
+                  </label>
+                  {#if item.image}
+                    <button
+                      class="btn icon"
+                      onclick={() => run(() => removeItemImage(item.id), "Resim kaldırıldı.")}
+                      title="Resmi kaldır"
+                      aria-label="Resmi kaldır"
+                    >
+                      <ImageOff size={15} />
+                    </button>
+                  {/if}
+                  <button
+                    class="btn icon"
+                    onclick={() => startEdit(item)}
+                    title="Düzenle"
+                    aria-label="{item.name} ürününü düzenle"
+                  >
+                    <Pencil size={15} />
+                  </button>
+                  <button
+                    class="btn icon danger"
+                    onclick={() => handleDeleteItem(item)}
+                    title="Sil"
+                    aria-label="{item.name} ürününü sil"
+                  >
+                    <Trash2 size={15} />
+                  </button>
+                </div>
+              {/if}
+            </li>
+          {/each}
+        </ul>
+
+        <div class="add-item">
+          <h3>Yeni ürün</h3>
+          <div class="edit-grid">
+            <label class="field">
+              <span>Ürün adı</span>
+              <input
+                class="input"
+                type="text"
+                placeholder="Örn. Trüf Burger"
+                bind:value={itemDraft.name}
+              />
+            </label>
+            <label class="field">
+              <span>Fiyat (TRY)</span>
+              <input
+                class="input"
+                type="number"
+                min="0"
+                step="1"
+                placeholder="Örn. 320"
+                bind:value={itemDraft.price}
+              />
+            </label>
+          </div>
+          <label class="field">
+            <span>Malzemeler (virgülle ayır)</span>
+            <textarea
+              class="textarea"
+              rows="2"
+              placeholder="Örn. Et, cheddar, soğan"
+              bind:value={itemDraft.ingredients}
+            ></textarea>
+          </label>
+          <button class="pill soft" onclick={handleAddItem} disabled={busy}>
+            <Plus size={16} />
+            Ürünü Menüye Ekle
+          </button>
+        </div>
+      {/if}
+    </section>
+    {/if}
+  </div>
+</section>
+
+<style>
+  .manager {
+    display: flex;
+    flex-direction: column;
+    gap: var(--space-4);
+  }
+
+  .manager-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: var(--space-4);
+    flex-wrap: wrap;
+  }
+
+  .head-meta {
+    display: flex;
+    align-items: center;
+    gap: var(--space-3);
+    font-size: var(--text-sm);
+  }
+
+  .manager-error {
+    display: flex;
+    align-items: center;
+    gap: var(--space-2);
+    padding: var(--space-3) var(--space-4);
+    border-radius: var(--radius-lg);
+    background: var(--danger-soft);
+    color: var(--danger-strong);
+    font-size: var(--text-sm);
+  }
+
+  .offline-card { grid-column: 1 / -1; }
+
+  .manager-grid {
+    display: grid;
+    grid-template-columns: minmax(240px, 320px) minmax(0, 1fr);
+    gap: var(--space-4);
+    align-items: start;
+  }
+
+  .panel-title {
+    display: flex;
+    align-items: baseline;
+    justify-content: space-between;
+    gap: var(--space-2);
+    font-size: var(--text-lg);
+    font-weight: var(--weight-bold);
+    margin-bottom: var(--space-3);
+  }
+
+  .category-list {
+    list-style: none;
+    margin: 0;
+    padding: 0;
+    display: flex;
+    flex-direction: column;
+    gap: var(--space-1);
+  }
+
+  .category-list li {
+    display: flex;
+    align-items: center;
+    gap: var(--space-1);
+    padding: var(--space-1);
+    border-radius: var(--radius-md);
+  }
+
+  .category-list li.selected { background: var(--accent-soft); }
+
+  .category-name {
+    flex: 1 1 auto;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: var(--space-2);
+    min-width: 0;
+    border: 0;
+    background: transparent;
+    font: inherit;
+    font-size: var(--text-sm);
+    font-weight: var(--weight-medium);
+    color: var(--fg);
+    padding: var(--space-2);
+    cursor: pointer;
+    text-align: left;
+  }
+
+  .count {
+    font-size: var(--text-xs);
+    color: var(--fg-muted);
+    font-variant-numeric: tabular-nums;
+  }
+
+  .category-actions { display: flex; gap: 2px; }
+
+  .rename-row {
+    display: flex;
+    align-items: center;
+    gap: var(--space-1);
+    width: 100%;
+  }
+
+  .add-row {
+    display: flex;
+    align-items: center;
+    gap: var(--space-2);
+    margin-top: var(--space-3);
+    padding-top: var(--space-3);
+    border-top: 1px solid var(--border);
+  }
+
+  .item-list {
+    list-style: none;
+    margin: 0;
+    padding: 0;
+    display: flex;
+    flex-direction: column;
+  }
+
+  .item-row {
+    display: flex;
+    align-items: flex-start;
+    gap: var(--space-3);
+    padding: var(--space-3) 0;
+    border-bottom: 1px solid var(--border);
+  }
+
+  .item-row:last-child { border-bottom: 0; }
+
+  .item-media {
+    width: 72px;
+    height: 72px;
+    flex: none;
+    border-radius: var(--radius-lg);
+    background: var(--muted);
+    overflow: hidden;
+    display: grid;
+    place-items: center;
+  }
+
+  .item-media img {
+    width: 100%;
+    height: 100%;
+    object-fit: contain;
+    display: block;
+  }
+
+  .media-fallback { color: var(--fg-muted); }
+
+  .item-body {
+    flex: 1 1 auto;
+    min-width: 0;
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+  }
+
+  .item-body strong { font-size: var(--text-sm); }
+
+  .item-desc {
+    font-size: var(--text-xs);
+    color: var(--fg-muted);
+    display: -webkit-box;
+    -webkit-line-clamp: 2;
+    -webkit-box-orient: vertical;
+    overflow: hidden;
+  }
+
+  .item-price {
+    font-size: var(--text-sm);
+    font-weight: var(--weight-bold);
+    font-variant-numeric: tabular-nums;
+  }
+
+  .item-actions { display: flex; gap: 2px; flex: none; }
+
+  .item-edit {
+    flex: 1 1 auto;
+    display: flex;
+    flex-direction: column;
+    gap: var(--space-2);
+  }
+
+  .edit-grid {
+    display: grid;
+    grid-template-columns: minmax(0, 2fr) minmax(0, 1fr);
+    gap: var(--space-3);
+  }
+
+  .edit-actions { display: flex; gap: var(--space-2); }
+
+  .add-item {
+    margin-top: var(--space-4);
+    padding-top: var(--space-4);
+    border-top: 1px solid var(--border);
+    display: flex;
+    flex-direction: column;
+    gap: var(--space-3);
+    align-items: flex-start;
+  }
+
+  .add-item h3 {
+    font-size: var(--text-sm);
+    font-weight: var(--weight-bold);
+  }
+
+  .add-item .field, .add-item .edit-grid { width: 100%; }
+
+  .btn.icon.danger { color: var(--danger-strong); }
+
+  .visually-hidden {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    padding: 0;
+    margin: -1px;
+    overflow: hidden;
+    clip: rect(0 0 0 0);
+    white-space: nowrap;
+    border: 0;
+  }
+
+  @media (max-width: 1023px) {
+    .manager-grid { grid-template-columns: minmax(0, 1fr); }
+  }
+
+  @media (max-width: 767px) {
+    .edit-grid { grid-template-columns: minmax(0, 1fr); }
+    .item-row { flex-wrap: wrap; }
+  }
+</style>

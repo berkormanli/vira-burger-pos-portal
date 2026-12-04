@@ -1,0 +1,229 @@
+# PocketBase Menu Schema
+
+This document outlines the PocketBase schema used for the Vira Burger POS Portal menu system. You can share this with the developers of the separate menu web app so they know how to structure their queries and what fields to expect.
+
+## 0. `restaurants` Collection
+This collection lists the restaurants the menu is scoped to. The POS portal manages one menu per restaurant, and each `menu_categories` record may be assigned to one restaurant.
+
+- **name:** `restaurants`
+- **type:** `base`
+
+### Fields
+| Field Name | Type | Required | Description |
+| :--- | :--- | :--- | :--- |
+| `name` | `text` | Yes | Display name of the restaurant (e.g., "Vira Burger 1") |
+| `slug` | `text` | No | URL-safe identifier (e.g., "vira-burger-1") |
+
+The portal seeds two records on first migration: "Vira Burger 1" and "Vira Burger 2".
+
+---
+
+## 1. `menu_categories` Collection
+This collection stores the categories of the menu (e.g., Burgers, Sides, Drinks).
+
+- **name:** `menu_categories`
+- **type:** `base`
+
+### Fields
+| Field Name | Type | Required | Description |
+| :--- | :--- | :--- | :--- |
+| `name` | `text` | Yes | The display name of the category (e.g., "Burgerler") |
+| `order` | `number` | No | An optional number used for sorting the categories in the UI |
+| `restaurant` | `relation` | No | Optional pointer to a `restaurants` record. Lets the POS portal keep a separate menu per restaurant. When unset, the category is treated as "unassigned" / shared. |
+
+---
+
+## 2. `menu_items` Collection
+This collection stores the individual products within the menu categories.
+
+- **name:** `menu_items`
+- **type:** `base`
+
+### Fields
+| Field Name | Type | Required | Description |
+| :--- | :--- | :--- | :--- |
+| `category` | `relation` | Yes | A relation field pointing to a record in the `menu_categories` collection. Used to group the items. |
+| `name` | `text` | Yes | The display name of the product (e.g., "Classic Burger") |
+| `price` | `number` | Yes | The numeric price of the product (minimum: 0) |
+| `ingredients` | `json` | No | A JSON array of strings representing the ingredients (e.g., `["Brioche ekmek", "Et köfte"]`) |
+| `image` | `file` | No | A single primary image for the product. Used in the QR menu. Auto-generates 100x100 and 300x300 thumbnails. |
+
+> The restaurant for an item is inherited from its `category.restaurant`. Items do not have a direct `restaurant` field to avoid data duplication and drift.
+
+---
+
+## 3. Querying by restaurant
+
+The POS portal filters categories with PocketBase filter expressions on the `restaurant` relation field.
+
+Filter for a specific restaurant:
+
+```js
+pb.collection("menu_categories").getFullList({
+  sort: "order",
+  filter: `restaurant = "${restaurantId}"`,
+});
+```
+
+Filter for unassigned (no restaurant set):
+
+```js
+pb.collection("menu_categories").getFullList({
+  filter: `restaurant = ""`,
+});
+```
+
+---
+
+## 4. Raw JSON Schema Definition (v0.23+ Format)
+If the other app needs the raw JSON schema (the exact format expected by PocketBase's API), it is provided below:
+
+```json
+[
+  {
+    "name": "restaurants",
+    "type": "base",
+    "fields": [
+      {
+        "name": "name",
+        "type": "text",
+        "required": true
+      },
+      {
+        "name": "slug",
+        "type": "text",
+        "required": false
+      }
+    ],
+    "listRule": "",
+    "viewRule": "",
+    "createRule": null,
+    "updateRule": null,
+    "deleteRule": null
+  },
+  {
+    "name": "menu_categories",
+    "type": "base",
+    "fields": [
+      {
+        "name": "name",
+        "type": "text",
+        "required": true
+      },
+      {
+        "name": "order",
+        "type": "number",
+        "required": false
+      },
+      {
+        "name": "restaurant",
+        "type": "relation",
+        "required": false,
+        "collectionId": "<restaurants_collection_id>",
+        "cascadeDelete": false,
+        "maxSelect": 1
+      }
+    ],
+    "listRule": "",
+    "viewRule": "",
+    "createRule": null,
+    "updateRule": null,
+    "deleteRule": null
+  },
+  {
+    "name": "menu_items",
+    "type": "base",
+    "fields": [
+      {
+        "name": "category",
+        "type": "relation",
+        "required": true,
+        "collectionId": "<menu_categories_collection_id>",
+        "cascadeDelete": true,
+        "maxSelect": 1
+      },
+      {
+        "name": "name",
+        "type": "text",
+        "required": true
+      },
+      {
+        "name": "price",
+        "type": "number",
+        "required": true,
+        "min": 0
+      },
+      {
+        "name": "ingredients",
+        "type": "json",
+        "required": false,
+        "maxSize": 2000000
+      },
+      {
+        "name": "image",
+        "type": "file",
+        "required": false,
+        "maxSelect": 1,
+        "maxSize": 5242880,
+        "mimeTypes": ["image/png", "image/jpeg", "image/webp"],
+        "thumbs": ["100x100", "300x300"]
+      }
+    ],
+    "listRule": "",
+    "viewRule": "",
+    "createRule": null,
+    "updateRule": null,
+    "deleteRule": null
+  }
+]
+```
+
+---
+
+## 5. Image File URLs
+
+The `image` field is publicly readable (viewRule is empty). To render a picture in the QR menu app, use the PocketBase JS SDK:
+
+```js
+import PocketBase from 'pocketbase';
+const pb = new PocketBase('https://pocketbase.pulsarsoftwares.com');
+const record = await pb.collection('menu_items').getOne(id);
+const imageUrl = record.image
+  ? pb.files.getURL(record, record.image, { thumb: '300x300' })
+  : null;
+```
+
+The raw URL pattern is: `{PB_URL}/api/files/{collectionId}/{recordId}/{filename}`.
+
+---
+
+## 6. Terminal sign-in (POS portal)
+
+The POS portal authenticates its terminal against a PocketBase auth
+collection. The collection name is configurable in the terminal
+(**Ayarlar → Yetkili koleksiyonu**) and defaults to `_superusers`.
+
+```js
+await pb.collection(collectionName).authWithPassword(identity, password);
+```
+
+- `identity` may be an e-mail address or a username, depending on the
+  collection's auth settings.
+- The auth token is stored by the SDK in `localStorage` under
+  `pocketbase_auth`, so a terminal stays signed in between shifts.
+- To give cashiers individual accounts instead of sharing one superuser,
+  create an auth collection (for example `staff`) with a `name` and a
+  `password` field, set `listRule`/`viewRule` to an empty string so the
+  portal can read it, and point **Ayarlar → Yetkili koleksiyonu** at it.
+
+## 7. How the POS portal reads the menu
+
+1. `restaurants` — the portal picks the first record (or the one saved for
+   this terminal) as the active restaurant.
+2. `menu_categories` — filtered with `restaurant = "<restaurantId>"` and
+   sorted by `order`.
+3. `menu_items` — read in full and grouped by their `category` relation.
+
+Writes are per record: creating, renaming and deleting a category or an item
+touches only that record, so product photos and the menus of other
+restaurants stay intact.

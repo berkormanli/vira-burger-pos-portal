@@ -1,6 +1,14 @@
 # Windows Silent Printing Setup
 
-This project uses normal browser printing via `window.print()`. On a dedicated Windows POS terminal, Microsoft Edge can be configured to print silently to the default printer so the native print dialog does not remain open.
+This applies to printer profiles whose method is **Tarayıcı yazdırma**. Profiles using **PrintBridge** never show a dialog and need none of this.
+
+Browser profiles print the receipt from a hidden frame with the browser's own printing. On a dedicated Windows POS terminal, Microsoft Edge can be configured to print silently to the default printer so the native print dialog does not open.
+
+Chrome does the same when started with the `--kiosk-printing` flag, for example a shortcut to:
+
+```
+"C:\Program Files\Google\Chrome\Application\chrome.exe" --kiosk-printing https://pos.example.com
+```
 
 ## Recommended setup
 
@@ -9,7 +17,7 @@ This project uses normal browser printing via `window.print()`. On a dedicated W
 3. In that printer's defaults/preferences, select the correct **80 mm receipt paper** profile and keep the desired default orientation/quality settings there.
 4. Use Microsoft Edge version **144 or newer**.
 5. Enable Edge's `SilentPrintingEnabled` policy.
-6. Open the POS portal in Edge and use the existing **Yazdır / Fiş Yazdır** buttons as usual.
+6. Open the POS portal in Edge, choose a **Tarayıcı** printer profile and use the **Yazdır** buttons as usual.
 
 With the policy enabled, Edge sends the job directly to the default printer using that printer's default settings.
 
@@ -36,12 +44,21 @@ Create or set the following value:
 
 Then restart Edge.
 
+## Matching the profile to the printer
+
+In **Yazıcı**, use a *Tarayıcı* profile:
+
+- **Sayfa boyutu → Rulo · uzunluk içeriğe göre ölçülsün** sets the page to the exact length of the receipt, so the roll is not fed a full page.
+- If the right edge is cut off or the receipt sits off-centre, print **Genişlik / hiza testi** and adjust *İçerik genişliği* and *Sol boşluk*.
+- If the print is faint, set *Koyuluk* to *Koyu* or *Çok koyu*.
+- In the driver, keep the scale at 100 % and choose the receipt paper (80 or 58 mm roll).
+
 ## Important behavior
 
 - Silent printing always uses the **default printer** and its **default printer settings**.
 - If the default printer is wrong, the POS portal will silently print to the wrong device.
 - If the thermal driver is configured with the wrong paper size, the page may be scaled or clipped even though the app layout is 80 mm-aware.
-- The app still uses the same receipt buttons and `window.print()` call; silent printing is a workstation policy, not a JavaScript feature.
+- The app uses the same receipt buttons either way; silent printing is a workstation policy, not a JavaScript feature.
 
 ## Troubleshooting checklist
 
