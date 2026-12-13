@@ -10,7 +10,15 @@ import { isSameDay } from "./format.js";
  *
  * Both live in PocketBase next to the menu:
  *   inventory_items    name, unit, price (per kg / lt / adet), restaurant
- *   menu_item_recipes  menu_item, components [{ material, quantity }]
+ *   menu_item_recipes  menu_item, components [{ material | recipe, quantity }],
+ *                      yield_quantity, yield_unit, portion, as_material
+ *
+ * A recipe is per sold portion unless it says how much it makes
+ * (yield_quantity in yield_unit, e.g. 8000 gr of sauce); then `portion` is
+ * how much of that batch one sale uses (30 gr). A batch recipe marked
+ * `as_material` can be used inside other recipes like a material
+ * (component { recipe: menuItemId, quantity: 30 }), and its cost and
+ * usage are carried through to the raw materials.
  */
 
 /**
@@ -43,15 +51,34 @@ function restaurantFilter() {
 function cleanComponents(value) {
   if (!Array.isArray(value)) return [];
   return value
-    .map((entry) => ({
-      material: String(entry?.material || ""),
-      quantity: Number(entry?.quantity) || 0,
-    }))
-    .filter((entry) => entry.material && entry.quantity > 0);
+    .map((entry) => {
+      const quantity = Number(entry?.quantity) || 0;
+      if (entry?.recipe) return { recipe: String(entry.recipe), quantity };
+      return { material: String(entry?.material || ""), quantity };
+    })
+    .filter((entry) => (entry.material || entry.recipe) && entry.quantity > 0);
+}
+
+function positive(value) {
+  const number = Number(value);
+  return Number.isFinite(number) && number > 0 ? number : 0;
 }
 
 function asRecipe(record) {
-  return { ...record, components: cleanComponents(record.components) };
+  const yieldQuantity = positive(record.yield_quantity);
+  return {
+    ...record,
+    components: cleanComponents(record.components),
+    yield_quantity: yieldQuantity,
+    yield_unit: unitOf(record.yield_unit).value,
+    portion: yieldQuantity ? positive(record.portion) : 0,
+    as_material: Boolean(yieldQuantity && record.as_material),
+  };
+}
+
+/** True when PocketBase returned the batch fields, i.e. the schema has them. */
+function hasBatchFields(record) {
+  return record && "yield_quantity" in record && "as_material" in record;
 }
 
 export async function loadInventory() {
@@ -159,16 +186,64 @@ export function recipesUsing(materialId) {
   );
 }
 
+/** Recipes that use the given menu item's recipe as an ingredient. */
+export function recipesUsingRecipe(menuItemId) {
+  return inventory.recipes.filter((recipe) =>
+    recipe.components.some((component) => component.recipe === menuItemId),
+  );
+}
+
+/** Batch recipes marked to be used like a material. */
+export function materialRecipes() {
+  return inventory.recipes.filter((recipe) => recipe.as_material);
+}
+
+/**
+ * Whether `menuItemId`'s recipe reaches `targetId` through its sub-recipes
+ * (or is it). Used so a sauce cannot end up inside itself.
+ */
+export function recipeDependsOn(menuItemId, targetId, seen = new Set()) {
+  if (menuItemId === targetId) return true;
+  if (seen.has(menuItemId)) return false;
+  seen.add(menuItemId);
+  const recipe = recipeFor(menuItemId);
+  if (!recipe) return false;
+  return recipe.components.some(
+    (component) => component.recipe && recipeDependsOn(component.recipe, targetId, seen),
+  );
+}
+
 /* ── Recipes ──────────────────────────────────────────────────────────── */
 
 export function recipeFor(menuItemId) {
   return inventory.recipes.find((recipe) => recipe.menu_item === menuItemId) || null;
 }
 
-/** Writes a menu item's recipe; an empty recipe removes the record. */
-export async function saveRecipe(menuItemId, components) {
+function recipeName(menuItemId) {
+  return menu.items.find((item) => item.id === menuItemId)?.name || "Silinmiş ürün";
+}
+
+/**
+ * Writes a menu item's recipe; an empty recipe removes the record.
+ * `batch` is { yield_quantity, yield_unit, portion, as_material }; leave it
+ * out to keep what the recipe has.
+ */
+export async function saveRecipe(menuItemId, components, batch) {
   const clean = cleanComponents(components);
   const existing = recipeFor(menuItemId);
+  const settings = asRecipe({ ...(existing || {}), ...(batch || {}), components: [] });
+
+  if (clean.some((component) => component.recipe && recipeDependsOn(component.recipe, menuItemId))) {
+    throw new Error("Bir reçete kendi içinde malzeme olarak kullanılamaz.");
+  }
+
+  const users = recipesUsingRecipe(menuItemId).filter((recipe) => recipe.menu_item !== menuItemId);
+  if (users.length && (!clean.length || !settings.as_material)) {
+    throw new Error(
+      `Bu reçete ${users.map((recipe) => recipeName(recipe.menu_item)).join(", ")} ` +
+        "reçetesinde malzeme olarak kullanılıyor. Önce oradan çıkarın.",
+    );
+  }
 
   if (!clean.length) {
     if (existing) {
@@ -178,12 +253,22 @@ export async function saveRecipe(menuItemId, components) {
     return null;
   }
 
+  const payload = {
+    components: clean,
+    yield_quantity: settings.yield_quantity,
+    yield_unit: settings.yield_unit,
+    portion: settings.portion,
+    as_material: settings.as_material,
+  };
   const record = existing
-    ? await pb.collection("menu_item_recipes").update(existing.id, { components: clean })
-    : await pb.collection("menu_item_recipes").create({
-        menu_item: menuItemId,
-        components: clean,
-      });
+    ? await pb.collection("menu_item_recipes").update(existing.id, payload)
+    : await pb.collection("menu_item_recipes").create({ menu_item: menuItemId, ...payload });
+  if (settings.yield_quantity && !hasBatchFields(record)) {
+    throw new Error(
+      "Malzemeler kaydedildi ama PocketBase'de toplu tarif alanları yok. " +
+        "`pnpm pb:migrate` yeniden çalıştırılmalı.",
+    );
+  }
   const recipe = asRecipe(record);
   inventory.recipes = existing
     ? inventory.recipes.map((entry) => (entry.id === existing.id ? recipe : entry))
@@ -199,19 +284,37 @@ export function materialCost(material, quantity) {
 }
 
 /**
- * The materials `count` portions of a menu item use, priced at today's
- * material prices. Null when the item has no recipe.
+ * Raw materials of `times` whole recipes (a batch recipe's whole batch),
+ * sub-recipes opened up into what they are made of. Entries of the same
+ * material are merged.
  */
-export function recipeUsage(menuItemId, count = 1) {
-  const recipe = recipeFor(menuItemId);
-  if (!recipe) return null;
+function batchUsage(recipe, times, trail = new Set()) {
+  const usage = new Map();
+  if (trail.has(recipe.menu_item)) return usage;
+  const nextTrail = new Set(trail).add(recipe.menu_item);
 
-  const usage = [];
+  const add = (entry) => {
+    const current = usage.get(entry.material);
+    if (current) {
+      current.quantity += entry.quantity;
+      current.cost += entry.cost;
+    } else {
+      usage.set(entry.material, { ...entry });
+    }
+  };
+
   for (const component of recipe.components) {
+    if (component.recipe) {
+      const sub = recipeFor(component.recipe);
+      if (!sub?.yield_quantity) continue;
+      const share = (component.quantity / sub.yield_quantity) * times;
+      for (const entry of batchUsage(sub, share, nextTrail).values()) add(entry);
+      continue;
+    }
     const material = materialById(component.material);
     if (!material) continue;
-    const quantity = component.quantity * count;
-    usage.push({
+    const quantity = component.quantity * times;
+    add({
       material: material.id,
       name: material.name,
       unit: unitOf(material.unit).value,
@@ -222,10 +325,42 @@ export function recipeUsage(menuItemId, count = 1) {
   return usage;
 }
 
+/** How much of a recipe one sale uses: 30 gr of an 8000 gr batch is 30/8000. */
+export function portionShare(recipe) {
+  if (!recipe?.yield_quantity) return 1;
+  return (recipe.portion || recipe.yield_quantity) / recipe.yield_quantity;
+}
+
+/**
+ * The materials `count` portions of a menu item use, priced at today's
+ * material prices. Null when the item has no recipe.
+ */
+export function recipeUsage(menuItemId, count = 1) {
+  const recipe = recipeFor(menuItemId);
+  if (!recipe) return null;
+  return [...batchUsage(recipe, portionShare(recipe) * count).values()];
+}
+
 export function recipeCost(menuItemId) {
   const usage = recipeUsage(menuItemId);
   if (!usage) return null;
   return usage.reduce((sum, entry) => sum + entry.cost, 0);
+}
+
+/** Cost of the whole batch a recipe makes (equals recipeCost for a portion recipe). */
+export function batchCost(menuItemId) {
+  const recipe = recipeFor(menuItemId);
+  if (!recipe) return null;
+  let cost = 0;
+  for (const entry of batchUsage(recipe, 1).values()) cost += entry.cost;
+  return cost;
+}
+
+/** Cost of `quantity` (in its yield unit) of a recipe used as a material. */
+export function subRecipeCost(menuItemId, quantity) {
+  const recipe = recipeFor(menuItemId);
+  if (!recipe?.yield_quantity) return 0;
+  return ((Number(quantity) || 0) / recipe.yield_quantity) * (batchCost(menuItemId) || 0);
 }
 
 /** "110 gr", "1,25 kg", "3 adet". */

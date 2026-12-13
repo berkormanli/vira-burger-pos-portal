@@ -250,9 +250,17 @@ rules `null`, i.e. superusers only), so the QR menu app never sees costs.
 | Field Name | Type | Required | Description |
 | :--- | :--- | :--- | :--- |
 | `menu_item` | `relation` | Yes | The `menu_items` record (unique; deleted with the item). |
-| `components` | `json` | No | `[{ "material": "<inventory_items id>", "quantity": 110 }]`, quantity in the material's unit. |
+| `components` | `json` | No | `[{ "material": "<inventory_items id>", "quantity": 110 }, { "recipe": "<menu_items id>", "quantity": 30 }]`, quantity in the material's unit or the sub-recipe's `yield_unit`. |
+| `yield_quantity` | `number` | No | How much the recipe makes (e.g. `8000`). `0` means the components are for one sold portion. |
+| `yield_unit` | `select` | No | `gr`, `ml` or `adet`, the unit of `yield_quantity` and `portion`. |
+| `portion` | `number` | No | How much of the batch one sale uses (e.g. `30`). `0` means the whole batch. |
+| `as_material` | `bool` | No | The batch recipe can be used as a component (`recipe`) of other recipes. |
 
 Cost of a component = `quantity / factor × price`, where `factor` is 1000
 for `gr` and `ml` and 1 for `adet`. When a payment is taken, the portal
 stores the usage and cost on each paid ticket line, so later price changes
 do not rewrite earlier days.
+
+For a batch recipe one sale costs `batch cost × portion / yield_quantity`.
+A sub-recipe component costs `quantity / yield_quantity × batch cost` of that
+recipe, and in the usage it is broken down into its raw materials.

@@ -1,12 +1,18 @@
 <script>
-  import { Plus, Trash2, Save, BookOpen, Package } from "lucide-svelte";
+  import { Plus, Trash2, Save, BookOpen, Package, Check } from "lucide-svelte";
   import {
     inventory,
+    UNITS,
     unitOf,
     materialById,
     materialCost,
     recipeFor,
     recipeCost,
+    materialRecipes,
+    recipeDependsOn,
+    recipesUsingRecipe,
+    subRecipeCost,
+    formatQuantity,
     saveRecipe,
   } from "../inventory.svelte.js";
   import { menu, itemsOfCategory } from "../menu.svelte.js";
@@ -17,21 +23,108 @@
 
   let selectedId = $state("");
   let draft = $state([]);
-  let saved = $state("[]");
+  let batch = $state(emptyBatch());
+  let saved = $state(snapshot([], emptyBatch()));
   let busy = $state(false);
 
   let ready = $derived(inventory.status === "ready");
   let selected = $derived(menu.items.find((item) => item.id === selectedId) || null);
-  let dirty = $derived(JSON.stringify(cleanDraft(draft)) !== saved);
-  let draftCost = $derived(
-    draft.reduce((sum, row) => sum + materialCost(materialById(row.material), row.quantity || 0), 0),
+  let dirty = $derived(snapshot(draft, batch) !== saved);
+  let draftCost = $derived(draft.reduce((sum, row) => sum + rowCost(row), 0));
+  let yieldQuantity = $derived(batch.enabled ? Number(batch.yieldQuantity) || 0 : 0);
+  let portionQuantity = $derived(
+    yieldQuantity ? Number(batch.portion) || yieldQuantity : 0,
   );
+  let portionCost = $derived(yieldQuantity ? (draftCost * portionQuantity) / yieldQuantity : draftCost);
+  let yieldUnit = $derived(unitOf(batch.yieldUnit));
   let price = $derived(Number(selected?.price) || 0);
+  let usedBy = $derived(
+    selectedId
+      ? recipesUsingRecipe(selectedId)
+          .filter((recipe) => recipe.menu_item !== selectedId)
+          .map((recipe) => itemName(recipe.menu_item))
+      : [],
+  );
+  let recipeOptions = $derived(
+    materialRecipes().filter(
+      (recipe) => selectedId && !recipeDependsOn(recipe.menu_item, selectedId),
+    ),
+  );
+  let hasSources = $derived(inventory.materials.length > 0 || recipeOptions.length > 0);
+
+  function emptyBatch() {
+    return { enabled: false, yieldQuantity: "", yieldUnit: "gr", portion: "", asMaterial: false };
+  }
+
+  function itemName(id) {
+    return menu.items.find((item) => item.id === id)?.name || "Silinmiş ürün";
+  }
+
+  /** A draft row points at a material ("m:<id>") or a recipe ("r:<menu item id>"). */
+  function sourceOf(component) {
+    return component.recipe ? `r:${component.recipe}` : `m:${component.material}`;
+  }
+
+  function parseSource(source) {
+    const [kind, id] = String(source || "").split(/:(.*)/s);
+    if (!id) return null;
+    return kind === "r" ? { recipe: id } : { material: id };
+  }
+
+  function rowCost(row) {
+    const source = parseSource(row.source);
+    if (!source) return 0;
+    if (source.recipe) return subRecipeCost(source.recipe, row.quantity || 0);
+    return materialCost(materialById(source.material), row.quantity || 0);
+  }
+
+  function rowUnit(row) {
+    const source = parseSource(row.source);
+    if (!source) return "";
+    if (source.recipe) {
+      const recipe = recipeFor(source.recipe);
+      return recipe ? unitOf(recipe.yield_unit).label : "";
+    }
+    const material = materialById(source.material);
+    return material ? unitOf(material.unit).label : "";
+  }
 
   function cleanDraft(rows) {
     return rows
-      .filter((row) => row.material && Number(row.quantity) > 0)
-      .map((row) => ({ material: row.material, quantity: Number(row.quantity) }));
+      .map((row) => ({ ...parseSource(row.source), quantity: Number(row.quantity) }))
+      .filter((row) => (row.material || row.recipe) && row.quantity > 0);
+  }
+
+  function cleanBatch(value) {
+    const yieldQty = value.enabled ? Number(value.yieldQuantity) || 0 : 0;
+    return {
+      yield_quantity: yieldQty > 0 ? yieldQty : 0,
+      yield_unit: yieldQty > 0 ? unitOf(value.yieldUnit).value : "",
+      portion: yieldQty > 0 ? Number(value.portion) || 0 : 0,
+      as_material: yieldQty > 0 && value.asMaterial,
+    };
+  }
+
+  function snapshot(rows, value) {
+    return JSON.stringify({ components: cleanDraft(rows), batch: cleanBatch(value) });
+  }
+
+  function load(item) {
+    const recipe = recipeFor(item.id);
+    const components = recipe?.components || [];
+    draft = components.length
+      ? components.map((component) => ({ source: sourceOf(component), quantity: component.quantity }))
+      : [{ source: "", quantity: "" }];
+    batch = recipe?.yield_quantity
+      ? {
+          enabled: true,
+          yieldQuantity: recipe.yield_quantity,
+          yieldUnit: recipe.yield_unit,
+          portion: recipe.portion || "",
+          asMaterial: recipe.as_material,
+        }
+      : emptyBatch();
+    saved = snapshot(draft, batch);
   }
 
   function select(item) {
@@ -40,28 +133,37 @@
       return;
     }
     selectedId = item.id;
-    const components = recipeFor(item.id)?.components || [];
-    saved = JSON.stringify(components);
-    draft = components.length
-      ? components.map((component) => ({ ...component }))
-      : [{ material: "", quantity: "" }];
+    load(item);
   }
 
   function addRow() {
-    draft = [...draft, { material: "", quantity: "" }];
+    draft = [...draft, { source: "", quantity: "" }];
   }
 
   function removeRow(index) {
     draft = draft.filter((_, position) => position !== index);
   }
 
+  function toggleAsMaterial(event) {
+    batch.asMaterial = event.currentTarget.checked;
+    if (batch.asMaterial) batch.enabled = true;
+  }
+
   async function handleSave() {
     if (!selected) return;
+    const value = cleanBatch(batch);
+    if (batch.enabled && !value.yield_quantity) {
+      pushToast("Toplu tarifte tarifin ne kadar çıkardığını girin.", "error");
+      return;
+    }
+    if (value.portion > value.yield_quantity) {
+      pushToast("Satılan porsiyon, tarifin çıkardığı miktardan büyük olamaz.", "error");
+      return;
+    }
     busy = true;
     try {
-      const recipe = await saveRecipe(selected.id, cleanDraft(draft));
-      saved = JSON.stringify(recipe?.components || []);
-      if (!draft.length) draft = [{ material: "", quantity: "" }];
+      await saveRecipe(selected.id, cleanDraft(draft), value);
+      load(selected);
       pushToast(`${selected.name} reçetesi kaydedildi.`, "success");
     } catch (err) {
       pushToast(err?.message || "Reçete kaydedilemedi.", "error");
@@ -97,7 +199,12 @@
                     onclick={() => select(item)}
                     disabled={!ready}
                   >
-                    <span class="item-name">{item.name}</span>
+                    <span class="item-name">
+                      {item.name}
+                      {#if recipeFor(item.id)?.as_material}
+                        <span class="badge secondary">Malzeme</span>
+                      {/if}
+                    </span>
                     {#if cost === null}
                       <span class="badge outline">Reçete yok</span>
                     {:else}
@@ -135,7 +242,7 @@
         <p class="help">Menüde yazan: {selected.ingredients.join(", ")}</p>
       {/if}
 
-      {#if !inventory.materials.length}
+      {#if !hasSources}
         <div class="empty">
           <span class="mark"><Package size={22} /></span>
           <strong>Önce malzeme ekleyin</strong>
@@ -143,15 +250,93 @@
           <button class="pill soft sm" onclick={onEditMaterials}>Malzemelere git</button>
         </div>
       {:else}
+        <fieldset class="batch">
+          <label class="check">
+            <input type="checkbox" bind:checked={batch.enabled} disabled={batch.asMaterial} />
+            <span class="box">{#if batch.enabled}<Check size={12} color="#fff" strokeWidth={3} />{/if}</span>
+            <span class="option-text">
+              <strong>Toplu tarif</strong>
+              <small>Malzemeler bir porsiyon için değil, bir parti için (ör. 8 kg sos).</small>
+            </span>
+          </label>
+
+          {#if batch.enabled}
+            <div class="batch-fields">
+              <label class="field">
+                <span class="label">Tarif çıktısı</span>
+                <span class="qty">
+                  <input
+                    class="input"
+                    type="number"
+                    min="0"
+                    step="any"
+                    placeholder="ör. 8000"
+                    bind:value={batch.yieldQuantity}
+                  />
+                  <select class="select unit" bind:value={batch.yieldUnit} aria-label="Birim">
+                    {#each UNITS as unit (unit.value)}
+                      <option value={unit.value}>{unit.label}</option>
+                    {/each}
+                  </select>
+                </span>
+                {#if yieldQuantity >= yieldUnit.factor && yieldUnit.factor > 1}
+                  <small class="muted">= {formatQuantity(yieldQuantity, yieldUnit.value)}</small>
+                {/if}
+              </label>
+              <label class="field">
+                <span class="label">Satılan porsiyon</span>
+                <span class="qty">
+                  <input
+                    class="input"
+                    type="number"
+                    min="0"
+                    step="any"
+                    placeholder={yieldQuantity ? `${yieldQuantity} (tümü)` : "ör. 30"}
+                    bind:value={batch.portion}
+                  />
+                  <span class="suffix">{yieldUnit.label}</span>
+                </span>
+                <small class="muted">Boş bırakılırsa bütün parti bir satış sayılır.</small>
+              </label>
+            </div>
+          {/if}
+
+          <label class="check">
+            <input type="checkbox" checked={batch.asMaterial} onchange={toggleAsMaterial} />
+            <span class="box">{#if batch.asMaterial}<Check size={12} color="#fff" strokeWidth={3} />{/if}</span>
+            <span class="option-text">
+              <strong>Malzeme olarak da kullan</strong>
+              <small>
+                Diğer ürünlerin reçetesinde seçilebilir (ör. burgerdeki 30 gr sos).
+                {#if batch.asMaterial && yieldQuantity}
+                  1 {yieldUnit.per} maliyeti
+                  {formatCurrency((draftCost / yieldQuantity) * yieldUnit.factor)}.
+                {/if}
+              </small>
+            </span>
+          </label>
+          {#if usedBy.length}
+            <p class="help">Kullanıldığı reçeteler: {usedBy.join(", ")}</p>
+          {/if}
+        </fieldset>
+
         <div class="components">
           {#each draft as row, index (index)}
-            {@const material = materialById(row.material)}
             <div class="component">
-              <select class="select" bind:value={row.material} aria-label="Malzeme">
+              <select class="select" bind:value={row.source} aria-label="Malzeme">
                 <option value="">Malzeme seçin</option>
-                {#each inventory.materials as option (option.id)}
-                  <option value={option.id}>{option.name}</option>
-                {/each}
+                <optgroup label="Malzemeler">
+                  {#each inventory.materials as option (option.id)}
+                    <option value={`m:${option.id}`}>{option.name}</option>
+                  {/each}
+                </optgroup>
+                {#if recipeOptions.length}
+                  <optgroup label="Reçeteler">
+                    {#each recipeOptions as option (option.id)}
+                      <option value={`r:${option.menu_item}`}>{itemName(option.menu_item)}</option>
+                    {/each}
+                  </optgroup>
+                {/if}
               </select>
               <label class="qty">
                 <input
@@ -163,10 +348,10 @@
                   bind:value={row.quantity}
                   aria-label="Miktar"
                 />
-                <span class="suffix">{material ? unitOf(material.unit).label : ""}</span>
+                <span class="suffix">{rowUnit(row)}</span>
               </label>
               <span class="num nowrap">
-                {material ? formatCurrency(materialCost(material, row.quantity || 0)) : "—"}
+                {row.source ? formatCurrency(rowCost(row)) : "—"}
               </span>
               <button
                 class="btn icon ghost"
@@ -187,18 +372,28 @@
           <button class="btn sm ghost" onclick={onEditMaterials}>Malzeme listesini düzenle</button>
         </div>
 
-        <dl class="totals">
+        <dl class="totals" class:four={yieldQuantity > 0}>
+          {#if yieldQuantity}
+            <div>
+              <dt>Parti gideri ({formatQuantity(yieldQuantity, yieldUnit.value)})</dt>
+              <dd>{formatCurrency(draftCost)}</dd>
+            </div>
+          {/if}
           <div>
-            <dt>Malzeme gideri</dt>
-            <dd>{formatCurrency(draftCost)}</dd>
+            <dt>
+              {yieldQuantity
+                ? `Porsiyon gideri (${formatQuantity(portionQuantity, yieldUnit.value)})`
+                : "Malzeme gideri"}
+            </dt>
+            <dd>{formatCurrency(portionCost)}</dd>
           </div>
           <div>
             <dt>Brüt kâr</dt>
-            <dd>{formatCurrency(price - draftCost)}</dd>
+            <dd>{formatCurrency(price - portionCost)}</dd>
           </div>
           <div>
             <dt>Gider oranı</dt>
-            <dd>{ratio(draftCost, price) || "—"}</dd>
+            <dd>{ratio(portionCost, price) || "—"}</dd>
           </div>
         </dl>
 
@@ -322,6 +517,56 @@
     border-top: 1px solid var(--border);
   }
 
+  .totals.four { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+
+  .batch {
+    display: flex;
+    flex-direction: column;
+    gap: var(--space-3);
+    margin: 0;
+    padding: var(--space-3);
+    border: 1px solid var(--border);
+    border-radius: var(--radius-lg);
+    background: var(--muted);
+  }
+
+  .batch .check { align-items: flex-start; }
+  .batch .check .box { margin-top: 2px; }
+  .batch .check:has(input:disabled) { cursor: default; }
+
+  .option-text {
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+  }
+
+  .option-text small,
+  .field small {
+    font-size: var(--text-xs);
+    color: var(--fg-muted);
+  }
+
+  .batch-fields {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: var(--space-3);
+    padding-left: var(--space-5);
+  }
+
+  .field {
+    display: flex;
+    flex-direction: column;
+    gap: var(--space-1);
+  }
+
+  .select.unit { width: 84px; flex: none; }
+
+  .item-name {
+    display: inline-flex;
+    align-items: center;
+    gap: var(--space-2);
+  }
+
   .totals dt {
     font-size: var(--text-xs);
     color: var(--fg-muted);
@@ -345,5 +590,7 @@
 
   @media (max-width: 767px) {
     .component { grid-template-columns: minmax(0, 1fr) 110px; }
+    .batch-fields { grid-template-columns: minmax(0, 1fr); padding-left: 0; }
+    .totals.four { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   }
 </style>

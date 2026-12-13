@@ -10,6 +10,26 @@ const rl = readline.createInterface({
 
 const question = (query) => new Promise((resolve) => rl.question(query, resolve));
 
+/** Like `question`, but echoes `*` instead of the typed characters. */
+function hiddenQuestion(query) {
+  return new Promise((resolve) => {
+    const write = rl._writeToOutput;
+    rl._writeToOutput = (text) => {
+      if (text.startsWith(query)) {
+        rl.output.write(query + '*'.repeat(rl.line.length));
+      } else if (text.includes('\n') || text.includes('\r')) {
+        rl.output.write(text);
+      } else {
+        rl.output.write('*'.repeat(text.length));
+      }
+    };
+    rl.question(query, (answer) => {
+      rl._writeToOutput = write;
+      resolve(answer);
+    });
+  });
+}
+
 async function getOrCreateCollection(schema) {
   const existing = await pb.collections
     .getFirstListItem(`name="${schema.name}"`)
@@ -56,7 +76,7 @@ async function runMigration() {
   console.log('This script will create the necessary collections for the menu system.');
 
   const email = process.env.PB_ADMIN_EMAIL || await question('Admin Email: ');
-  const password = process.env.PB_ADMIN_PASSWORD || await question('Admin Password: ');
+  const password = process.env.PB_ADMIN_PASSWORD || await hiddenQuestion('Admin Password: ');
 
   try {
     console.log('Authenticating...');
@@ -218,7 +238,7 @@ async function runMigration() {
     });
 
     console.log('\nCreating menu_item_recipes collection...');
-    await getOrCreateCollection({
+    let recipes = await getOrCreateCollection({
       name: 'menu_item_recipes',
       type: 'base',
       fields: [
@@ -245,6 +265,34 @@ async function runMigration() {
       createRule: null,
       updateRule: null,
       deleteRule: null,
+    });
+
+    // A recipe can be written for a batch (8 kg sos) and sold in portions
+    // (30 gr), and can stand in as a material inside other recipes.
+    console.log('\nAdding batch fields to menu_item_recipes...');
+    recipes = await ensureField(recipes, {
+      name: 'yield_quantity',
+      type: 'number',
+      required: false,
+      min: 0,
+    });
+    recipes = await ensureField(recipes, {
+      name: 'yield_unit',
+      type: 'select',
+      required: false,
+      maxSelect: 1,
+      values: ['gr', 'ml', 'adet'],
+    });
+    recipes = await ensureField(recipes, {
+      name: 'portion',
+      type: 'number',
+      required: false,
+      min: 0,
+    });
+    recipes = await ensureField(recipes, {
+      name: 'as_material',
+      type: 'bool',
+      required: false,
     });
 
     console.log('\nMigration completed successfully!');
