@@ -1,6 +1,7 @@
 import { settings } from "./settings.svelte.js";
 import { isSameDay, minutesSince, uid } from "./format.js";
 import { sessionDisplayName } from "./session.svelte.js";
+import { recipeUsage } from "./inventory.svelte.js";
 
 /**
  * The terminal's own state: open tickets, the working order in the order
@@ -114,6 +115,7 @@ export function sanitizeTicket(raw) {
           status: item.status === "paid" ? "paid" : "open",
           paidAt: item.paidAt || null,
           paidReceiptId: item.paidReceiptId || null,
+          usage: sanitizeUsage(item.usage),
         }))
     : [];
 
@@ -138,6 +140,20 @@ export function sanitizeTicket(raw) {
     paymentMethod: raw.paymentMethod === "card" ? "card" : "cash",
     items,
   };
+}
+
+/** Material usage a line was paid with (see inventory.svelte.js). */
+function sanitizeUsage(value) {
+  if (!Array.isArray(value)) return null;
+  return value
+    .filter((entry) => entry && entry.material)
+    .map((entry) => ({
+      material: String(entry.material),
+      name: String(entry.name || ""),
+      unit: String(entry.unit || "gr"),
+      quantity: Number(entry.quantity) || 0,
+      cost: Number(entry.cost) || 0,
+    }));
 }
 
 function calculateTotal(items) {
@@ -365,17 +381,22 @@ export function commitOrder() {
   };
 
   pos.tickets = [...pos.tickets, ticket];
+  // The working order must share its lines with the stored ticket. `ticket`
+  // is the plain object; reading it back from pos.tickets gives the state
+  // proxy, otherwise the order would get its own copy of the lines and a
+  // payment taken right away would never reach the ticket.
+  const stored = pos.tickets[pos.tickets.length - 1];
   pos.order = {
-    ticketId: ticket.id,
-    tableId: ticket.tableId,
-    tableName: ticket.table,
-    guestName: ticket.guestName,
-    note: ticket.note,
-    lines: ticket.items,
+    ticketId: stored.id,
+    tableId: stored.tableId,
+    tableName: stored.table,
+    guestName: stored.guestName,
+    note: stored.note,
+    lines: stored.items,
   };
   persistTickets();
   playChime();
-  return ticket;
+  return stored;
 }
 
 /* ── Payment ──────────────────────────────────────────────────────────── */
@@ -413,7 +434,7 @@ export function settlePayment({ preview = true } = {}) {
   if (!pos.payment) return null;
 
   const ticket = pos.tickets.find((entry) => entry.id === pos.order.ticketId);
-  const selected = pos.order.lines.filter(
+  const selected = (ticket ? ticket.items : pos.order.lines).filter(
     (line) => line.status === "open" && pos.payment.lineIds.includes(line.lineId),
   );
   if (!selected.length) {
@@ -431,6 +452,9 @@ export function settlePayment({ preview = true } = {}) {
     line.status = "paid";
     line.paidAt = now;
     line.paidReceiptId = receiptId;
+    // Material cost at today's prices, so later price changes leave this
+    // sale's expense as it was.
+    line.usage = recipeUsage(line.productId, line.quantity);
   }
 
   const receipt = {

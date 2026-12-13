@@ -25,6 +25,10 @@
       hint: "Günün özeti ve tüm adisyonların filtreli listesi.",
     },
     menu: { title: "Menü", hint: "Kategorileri ve ürünleri PocketBase üzerinden yönet." },
+    inventory: {
+      title: "Envanter",
+      hint: "Ürün reçetelerini ve malzeme fiyatlarını gir, satışların malzeme giderini izle.",
+    },
     printers: {
       title: "Yazıcı",
       hint: "Fiş profillerini dene, test bas, Türkçe karakter ve kesim ayarını bul.",

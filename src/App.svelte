@@ -10,6 +10,7 @@
   import MenuManager from "./lib/components/MenuManager.svelte";
   import SettingsPanel from "./lib/components/SettingsPanel.svelte";
   import PrinterCenter from "./lib/components/PrinterCenter.svelte";
+  import InventoryWorkspace from "./lib/components/InventoryWorkspace.svelte";
   import Login from "./lib/components/Login.svelte";
   import PaymentDialog from "./lib/components/PaymentDialog.svelte";
   import ReceiptPreview from "./lib/components/ReceiptPreview.svelte";
@@ -19,6 +20,7 @@
   import { menu, loadMenu, useFallbackMenu, subscribeToMenu } from "./lib/menu.svelte.js";
   import { session, restoreSession } from "./lib/session.svelte.js";
   import { settings } from "./lib/settings.svelte.js";
+  import { loadInventory } from "./lib/inventory.svelte.js";
 
   let showSettings = $state(false);
 
@@ -35,7 +37,10 @@
     }
     if (!menu.categories.length) {
       useFallbackMenu("empty");
+      return;
     }
+    // Recipes are needed at payment time to record the material cost.
+    await loadInventory();
   }
 
   onMount(() => {
@@ -83,6 +88,8 @@
           <OrdersWorkspace />
         {:else if pos.screen === "menu"}
           <MenuManager onReloadMenu={reloadMenu} />
+        {:else if pos.screen === "inventory"}
+          <InventoryWorkspace onReloadMenu={reloadMenu} />
         {:else if pos.screen === "printers"}
           <PrinterCenter />
         {/if}

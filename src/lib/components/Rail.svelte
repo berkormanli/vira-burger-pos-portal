@@ -6,6 +6,7 @@
     ListOrdered,
     UtensilsCrossed,
     Printer,
+    Package,
   } from "lucide-svelte";
   import { pos, openTickets } from "../pos.svelte.js";
   import { settings } from "../settings.svelte.js";
@@ -16,6 +17,7 @@
     { id: "kitchen", label: "Mutfak", icon: Flame },
     { id: "orders", label: "Adisyonlar", icon: ListOrdered },
     { id: "menu", label: "Menü", icon: UtensilsCrossed },
+    { id: "inventory", label: "Envanter", icon: Package },
     { id: "printers", label: "Yazıcı", icon: Printer },
   ];
 

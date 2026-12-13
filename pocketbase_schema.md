@@ -227,3 +227,32 @@ await pb.collection(collectionName).authWithPassword(identity, password);
 Writes are per record: creating, renaming and deleting a category or an item
 touches only that record, so product photos and the menus of other
 restaurants stay intact.
+
+## 8. Inventory cost tracking (POS portal only)
+
+The POS portal turns sales into material expense: each menu item has a
+recipe, each material has a purchase price, and paid lines are priced with
+them. There are no stock levels. Both collections are created by
+`pnpm pb:migrate` and, unlike the menu, are **not** publicly readable (all
+rules `null`, i.e. superusers only), so the QR menu app never sees costs.
+
+### `inventory_items`
+
+| Field Name | Type | Required | Description |
+| :--- | :--- | :--- | :--- |
+| `restaurant` | `relation` | No | Pointer to `restaurants`; the portal lists the materials of its active restaurant. |
+| `name` | `text` | Yes | Material name, e.g. "Dana köfte". |
+| `unit` | `select` | Yes | Unit recipes use: `gr`, `ml` or `adet`. |
+| `price` | `number` | No | Purchase price per kg (for `gr`), per litre (for `ml`) or per piece (for `adet`). |
+
+### `menu_item_recipes`
+
+| Field Name | Type | Required | Description |
+| :--- | :--- | :--- | :--- |
+| `menu_item` | `relation` | Yes | The `menu_items` record (unique; deleted with the item). |
+| `components` | `json` | No | `[{ "material": "<inventory_items id>", "quantity": 110 }]`, quantity in the material's unit. |
+
+Cost of a component = `quantity / factor × price`, where `factor` is 1000
+for `gr` and `ml` and 1 for `adet`. When a payment is taken, the portal
+stores the usage and cost on each paid ticket line, so later price changes
+do not rewrite earlier days.

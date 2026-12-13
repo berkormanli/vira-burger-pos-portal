@@ -129,7 +129,7 @@ async function runMigration() {
 
     // 5. Create menu_items collection
     console.log('\nCreating menu_items collection...');
-    await getOrCreateCollection({
+    const menuItems = await getOrCreateCollection({
       name: 'menu_items',
       type: 'base',
       fields: [
@@ -170,6 +170,78 @@ async function runMigration() {
       ],
       listRule: '',
       viewRule: '',
+      createRule: null,
+      updateRule: null,
+      deleteRule: null,
+    });
+
+    // 6. Inventory cost tracking. Material prices are business data, so
+    // unlike the menu these collections are not publicly readable (rules
+    // null = superusers only, like the menu writes).
+    console.log('\nCreating inventory_items collection...');
+    await getOrCreateCollection({
+      name: 'inventory_items',
+      type: 'base',
+      fields: [
+        {
+          name: 'restaurant',
+          type: 'relation',
+          required: false,
+          collectionId: restaurants.id,
+          cascadeDelete: false,
+          maxSelect: 1,
+        },
+        {
+          name: 'name',
+          type: 'text',
+          required: true,
+        },
+        {
+          name: 'unit',
+          type: 'select',
+          required: true,
+          maxSelect: 1,
+          values: ['gr', 'ml', 'adet'],
+        },
+        {
+          name: 'price',
+          type: 'number',
+          required: false,
+          min: 0,
+        },
+      ],
+      listRule: null,
+      viewRule: null,
+      createRule: null,
+      updateRule: null,
+      deleteRule: null,
+    });
+
+    console.log('\nCreating menu_item_recipes collection...');
+    await getOrCreateCollection({
+      name: 'menu_item_recipes',
+      type: 'base',
+      fields: [
+        {
+          name: 'menu_item',
+          type: 'relation',
+          required: true,
+          collectionId: menuItems.id,
+          cascadeDelete: true,
+          maxSelect: 1,
+        },
+        {
+          name: 'components',
+          type: 'json',
+          required: false,
+          maxSize: 2000000,
+        },
+      ],
+      indexes: [
+        'CREATE UNIQUE INDEX idx_menu_item_recipes_menu_item ON menu_item_recipes (menu_item)',
+      ],
+      listRule: null,
+      viewRule: null,
       createRule: null,
       updateRule: null,
       deleteRule: null,
