@@ -376,7 +376,10 @@ export function measurePage(doc, profile) {
   const heightPx = pageBreak && copies.length
     ? Math.max(...[...copies].map((copy) => copy.getBoundingClientRect().height))
     : doc.body.scrollHeight;
-  const heightMm = Math.ceil((heightPx * 25.4) / 96) + 1;
+  // A page shorter than it is wide counts as landscape, and the browser then
+  // prints a short slip sideways. Keep the page at least a little taller
+  // than wide so it always stays portrait.
+  const heightMm = Math.max(Math.ceil((heightPx * 25.4) / 96) + 1, geo.pageWidth + 2);
   const style = doc.getElementById("page-size");
   if (style) style.textContent = `@page { size: ${geo.pageWidth}mm ${heightMm}mm; margin: 0; }`;
   return heightMm;

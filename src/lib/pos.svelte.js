@@ -55,7 +55,11 @@ export function loadTickets() {
     if (rawStates) {
       const parsedStates = JSON.parse(rawStates);
       if (parsedStates && typeof parsedStates === "object") {
-        pos.tableStates = parsedStates;
+        // Tables no longer wait to be cleaned after payment; drop the old
+        // "cleaning" marks so those tables show as free again.
+        pos.tableStates = Object.fromEntries(
+          Object.entries(parsedStates).filter(([, state]) => state === "reserved"),
+        );
       }
     }
     if (!raw) return [];
@@ -144,6 +148,24 @@ function calculateTotal(items) {
 }
 
 /* ── Order panel ──────────────────────────────────────────────────────── */
+
+function emptyOrderFor(tableId, tableName) {
+  return { ticketId: null, tableId, tableName, guestName: "", note: "", lines: [] };
+}
+
+/**
+ * Deletes a ticket outright — for test tickets and orders opened by
+ * mistake. Its sales leave the day's totals as well.
+ */
+export function deleteTicket(ticketId) {
+  const ticket = pos.tickets.find((entry) => entry.id === ticketId);
+  if (!ticket) return;
+  pos.tickets = pos.tickets.filter((entry) => entry.id !== ticketId);
+  if (pos.order.ticketId === ticketId) {
+    pos.order = emptyOrderFor(ticket.tableId, ticket.table);
+  }
+  persistTickets();
+}
 
 export function resetOrder() {
   pos.order = {
@@ -287,6 +309,24 @@ function syncOrderToTicket() {
   const ticket = pos.tickets.find((entry) => entry.id === pos.order.ticketId);
   if (!ticket) return;
 
+  // Every unpaid line was taken off: the ticket has nothing left to serve
+  // or charge, so it must not keep the table occupied.
+  if (!pos.order.lines.some((line) => line.status === "open")) {
+    const paid = pos.order.lines.filter((line) => line.status === "paid");
+    if (paid.length) {
+      const now = new Date().toISOString();
+      ticket.items = paid;
+      ticket.status = "closed";
+      ticket.closedAt = now;
+      ticket.updatedAt = now;
+    } else {
+      pos.tickets = pos.tickets.filter((entry) => entry.id !== ticket.id);
+    }
+    pos.order = emptyOrderFor(ticket.tableId, ticket.table);
+    persistTickets();
+    return;
+  }
+
   ticket.items = pos.order.lines;
   ticket.guestName = pos.order.guestName;
   ticket.note = pos.order.note;
@@ -426,15 +466,7 @@ export function settlePayment({ preview = true } = {}) {
       ticket.status = "closed";
       ticket.closedAt = now;
       ticket.kitchenStatus = "completed";
-      pos.tableStates = { ...pos.tableStates, [ticket.tableId]: "cleaning" };
-      pos.order = {
-        ticketId: null,
-        tableId: ticket.tableId,
-        tableName: ticket.table,
-        guestName: "",
-        note: "",
-        lines: [],
-      };
+      pos.order = emptyOrderFor(ticket.tableId, ticket.table);
     } else {
       pos.order.lines = ticket.items;
     }
@@ -578,6 +610,9 @@ export function ticketStatus(ticket, now = Date.now()) {
   if (ticket.status === "closed") {
     return { key: "completed", label: "Tamamlandı", className: "completed" };
   }
+  if (!settings.kitchenFlow) {
+    return { key: "open", label: "Açık", className: "occupied" };
+  }
   if (minutesSince(ticket.createdAt, now) > LATE_MINUTES) {
     return { key: "late", label: "Geç", className: "late" };
   }
@@ -627,16 +662,13 @@ export function ticketForTable(tableId) {
 
 export function tableStatus(tableId) {
   if (ticketForTable(tableId)) return "occupied";
-  const state = pos.tableStates[tableId];
-  if (state === "reserved") return "reserved";
-  if (state === "cleaning") return "cleaning";
+  if (pos.tableStates[tableId] === "reserved") return "reserved";
   return "available";
 }
 
 export function tableStatusLabel(status) {
   if (status === "occupied") return "Dolu";
   if (status === "reserved") return "Rezerve";
-  if (status === "cleaning") return "Temizleniyor";
   return "Boş";
 }
 

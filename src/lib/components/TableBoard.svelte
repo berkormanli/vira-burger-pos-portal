@@ -19,14 +19,32 @@
     return settings.tables.filter((table) => table.zone === zone);
   }
 
-  function selectTable(table) {
+  /** Loads the table into the order panel on the right. */
+  function pickTable(table) {
     const ticket = ticketForTable(table.id);
     if (ticket) {
+      if (pos.order.ticketId === ticket.id) return;
+      const unsaved = !pos.order.ticketId && pos.order.lines.length;
+      if (unsaved && !confirm("Adisyona açılmamış ürünler silinecek. Devam edilsin mi?")) {
+        return;
+      }
       openTicket(ticket.id);
-    } else {
-      startTable(table);
+      return;
     }
-    pos.screen = "pos";
+
+    if (!pos.order.ticketId && pos.order.lines.length) {
+      // Products picked before choosing a table go along to this table.
+      pos.order.tableId = table.id;
+      pos.order.tableName = table.name;
+      return;
+    }
+    startTable(table);
+  }
+
+  /** Loads the table and goes to the menu to add products. */
+  function orderFor(table) {
+    pickTable(table);
+    if (pos.order.tableId === table.id) pos.screen = "pos";
   }
 </script>
 
@@ -49,28 +67,38 @@
           {#each tablesOfZone(zone) as table (table.id)}
             {@const ticket = ticketForTable(table.id)}
             {@const status = tableStatus(table.id)}
-            <article class="table-card" class:occupied={status === "occupied"}>
-              <header class="table-head">
-                <h3>{table.name}</h3>
-                <span class="status {status}">{tableStatusLabel(status)}</span>
-              </header>
+            <article
+              class="table-card"
+              class:occupied={status === "occupied"}
+              class:selected={pos.order.tableId === table.id}
+            >
+              <button
+                class="table-select"
+                onclick={() => pickTable(table)}
+                aria-label="{table.name} adisyonunu göster"
+              >
+                <span class="table-head">
+                  <span class="table-name">{table.name}</span>
+                  <span class="status {status}">{tableStatusLabel(status)}</span>
+                </span>
 
-              {#if ticket}
-                <p class="table-meta">
-                  <Clock3 size={13} />
-                  {formatElapsed(ticket.createdAt)}
-                  <span class="dot-sep">·</span>
-                  {formatCurrency(tableTotal(table.id))}
-                </p>
-                <p class="table-guest">{ticket.guestName || "Müşteri yok"}</p>
-              {:else}
-                <p class="table-meta muted">Boş masa</p>
-              {/if}
+                {#if ticket}
+                  <span class="table-meta">
+                    <Clock3 size={13} />
+                    {formatElapsed(ticket.createdAt)}
+                    <span class="dot-sep">·</span>
+                    {formatCurrency(tableTotal(table.id))}
+                  </span>
+                  <span class="table-guest">{ticket.guestName || "Müşteri yok"}</span>
+                {:else}
+                  <span class="table-meta muted">Boş masa</span>
+                {/if}
+              </button>
 
               <footer class="table-foot">
-                <button class="pill soft sm" onclick={() => selectTable(table)}>
+                <button class="pill soft sm" onclick={() => orderFor(table)}>
                   {#if ticket}
-                    Adisyonu aç
+                    Ürün ekle
                     <ChevronRight size={14} />
                   {:else}
                     <Plus size={14} />
@@ -86,12 +114,6 @@
                 >
                   Rezerve
                 </button>
-
-                {#if status === "cleaning"}
-                  <button class="btn sm outline" onclick={() => setTableState(table.id, "")}>
-                    Temiz
-                  </button>
-                {/if}
               </footer>
             </article>
           {/each}
@@ -142,6 +164,28 @@
 
   .table-card.occupied { border-color: var(--accent); }
 
+  .table-card.selected {
+    border-color: var(--accent);
+    box-shadow: 0 0 0 2px var(--accent), var(--shadow-card);
+  }
+
+  .table-select {
+    display: flex;
+    flex-direction: column;
+    gap: var(--space-2);
+    margin: calc(var(--space-4) * -1) calc(var(--space-4) * -1) 0;
+    padding: var(--space-4) var(--space-4) 0;
+    border: 0;
+    border-radius: var(--radius-xl) var(--radius-xl) 0 0;
+    background: transparent;
+    color: inherit;
+    font: inherit;
+    text-align: left;
+    cursor: pointer;
+  }
+
+  .table-select:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+
   .table-head {
     display: flex;
     align-items: center;
@@ -149,7 +193,7 @@
     gap: var(--space-2);
   }
 
-  .table-head h3 {
+  .table-head .table-name {
     font-size: var(--text-lg);
     font-weight: var(--weight-bold);
   }

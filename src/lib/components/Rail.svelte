@@ -8,8 +8,9 @@
     Printer,
   } from "lucide-svelte";
   import { pos, openTickets } from "../pos.svelte.js";
+  import { settings } from "../settings.svelte.js";
 
-  const destinations = [
+  const allDestinations = [
     { id: "pos", label: "Sipariş", icon: ChefHat },
     { id: "tables", label: "Masalar", icon: LayoutGrid },
     { id: "kitchen", label: "Mutfak", icon: Flame },
@@ -17,6 +18,11 @@
     { id: "menu", label: "Menü", icon: UtensilsCrossed },
     { id: "printers", label: "Yazıcı", icon: Printer },
   ];
+
+  // The kitchen screen only matters when kitchen tracking is on.
+  let destinations = $derived(
+    allDestinations.filter((entry) => entry.id !== "kitchen" || settings.kitchenFlow),
+  );
 
   let kitchenCount = $derived(openTickets().length);
 </script>

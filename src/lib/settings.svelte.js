@@ -25,6 +25,12 @@ export const settings = $state({
   authCollection: "_superusers",
   restaurantId: "",
   soundEnabled: true,
+  /**
+   * Kitchen tracking: the Mutfak screen and its Yeni → Hazırlanıyor → Hazır
+   * steps. Off by default — a small place takes the order and the payment
+   * and nothing in between.
+   */
+  kitchenFlow: false,
   tables: defaultTables(),
 });
 
@@ -48,6 +54,9 @@ export function loadSettings() {
     }
     if (typeof parsed.soundEnabled === "boolean") {
       settings.soundEnabled = parsed.soundEnabled;
+    }
+    if (typeof parsed.kitchenFlow === "boolean") {
+      settings.kitchenFlow = parsed.kitchenFlow;
     }
     if (Array.isArray(parsed.tables) && parsed.tables.length) {
       settings.tables = parsed.tables
@@ -80,6 +89,7 @@ export function saveSettings() {
         authCollection: settings.authCollection,
         restaurantId: settings.restaurantId,
         soundEnabled: settings.soundEnabled,
+        kitchenFlow: settings.kitchenFlow,
         tables: settings.tables,
       }),
     );

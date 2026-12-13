@@ -28,6 +28,7 @@
     openPayment,
     resetOrder,
     unsentLines,
+    deleteTicket,
   } from "../pos.svelte.js";
   import { printing } from "../printing/print.svelte.js";
   import { printBill, sendToKitchen } from "../printing/actions.js";
@@ -55,6 +56,16 @@
     if (created && printing.autoPrintKitchen) {
       await sendToKitchen(created.id, { quiet: true });
     }
+  }
+
+  function handleDelete() {
+    if (!ticket) return;
+    const paid = ticket.items.some((line) => line.status === "paid");
+    const message = paid
+      ? `${ticket.table} adisyonu silinsin mi? Ödenmiş tutarı da günün satışlarından düşer.`
+      : `${ticket.table} adisyonu silinsin mi?`;
+    if (!confirm(message)) return;
+    deleteTicket(ticket.id);
   }
 
   function toggleLine(lineId) {
@@ -283,6 +294,14 @@
         >
           <Printer size={14} />
           Hesap fişi
+        </button>
+        <button
+          class="btn sm ghost delete-ticket"
+          onclick={handleDelete}
+          title="Adisyonu sil"
+          aria-label="Adisyonu sil"
+        >
+          <Trash2 size={14} />
         </button>
       </div>
     {/if}
@@ -522,11 +541,12 @@
 
   .panel-tools {
     display: grid;
-    grid-template-columns: 1fr 1fr;
+    grid-template-columns: 1fr 1fr auto;
     gap: var(--space-2);
   }
 
   .panel-tools .btn { padding: 0 var(--space-2); }
+  .panel-tools .delete-ticket { color: var(--danger-strong); }
   .panel-tools .badge { padding: 0 6px; border-radius: var(--radius-pill); }
 
   .paid-row {

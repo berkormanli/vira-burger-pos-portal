@@ -18,8 +18,14 @@
   import { pos, loadTickets, pushToast } from "./lib/pos.svelte.js";
   import { menu, loadMenu, useFallbackMenu, subscribeToMenu } from "./lib/menu.svelte.js";
   import { session, restoreSession } from "./lib/session.svelte.js";
+  import { settings } from "./lib/settings.svelte.js";
 
   let showSettings = $state(false);
+
+  // Kitchen tracking turned off while the kitchen screen was open.
+  $effect(() => {
+    if (pos.screen === "kitchen" && !settings.kitchenFlow) pos.screen = "pos";
+  });
 
   async function reloadMenu() {
     const ok = await loadMenu();

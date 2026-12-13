@@ -11,6 +11,7 @@
     Volume2,
     LayoutGrid,
     Database,
+    ChefHat,
   } from "lucide-svelte";
   import {
     settings,
@@ -36,6 +37,7 @@
       pocketbaseUrl = settings.pocketbaseUrl;
       authCollection = settings.authCollection;
       soundEnabled = settings.soundEnabled;
+      kitchenFlow = settings.kitchenFlow;
       error = "";
       dialogEl.showModal();
     }
@@ -47,6 +49,7 @@
   let pocketbaseUrl = $state(settings.pocketbaseUrl);
   let authCollection = $state(settings.authCollection);
   let soundEnabled = $state(settings.soundEnabled);
+  let kitchenFlow = $state(settings.kitchenFlow);
   let tableName = $state("");
   let tableZone = $state("Salon");
   let error = $state("");
@@ -70,6 +73,7 @@
 
   function applyTerminal() {
     settings.soundEnabled = soundEnabled;
+    settings.kitchenFlow = kitchenFlow;
     saveSettings();
     pushToast("Terminal ayarları kaydedildi.", "success");
   }
@@ -92,6 +96,7 @@
         pocketbaseUrl: settings.pocketbaseUrl,
         authCollection: settings.authCollection,
         soundEnabled: settings.soundEnabled,
+        kitchenFlow: settings.kitchenFlow,
         tables: settings.tables,
       },
       tickets: pos.tickets,
@@ -282,6 +287,34 @@
           </span>
           <span>Yeni adisyon sesini çal</span>
         </label>
+      </section>
+
+      <section class="settings-group">
+        <h3><ChefHat size={16} /> Mutfak takibi</h3>
+        <label class="check">
+          <input type="checkbox" bind:checked={kitchenFlow} />
+          <span class="box">
+            {#if kitchenFlow}
+              <svg
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="#fff"
+                stroke-width="3"
+                stroke-linecap="round"
+                stroke-linejoin="round"
+                width="12"
+                height="12"
+              >
+                <path d="M20 6 9 17l-5-5" />
+              </svg>
+            {/if}
+          </span>
+          <span>Mutfak ekranını ve hazırlık adımlarını göster</span>
+        </label>
+        <p class="help">
+          Kapalıyken adisyon açılır, mutfak fişi basılır ve ödeme alınınca masa boşalır;
+          arada "Hazırlanıyor / Hazır" adımı yoktur.
+        </p>
       </section>
 
       <section class="settings-group">

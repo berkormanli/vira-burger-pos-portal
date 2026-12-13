@@ -5,6 +5,7 @@
     Receipt,
     ChevronDown,
     CircleAlert,
+    Trash2,
   } from "lucide-svelte";
   import {
     pos,
@@ -12,6 +13,7 @@
     ticketTotal,
     reprintReceipt,
     openTicket,
+    deleteTicket,
     LATE_MINUTES,
   } from "../pos.svelte.js";
   import { settings } from "../settings.svelte.js";
@@ -32,15 +34,24 @@
   let expanded = $state({});
   let visibleCount = $state(PAGE_SIZE);
 
-  const statusOptions = [
-    { value: "all", label: "Tümü" },
-    { value: "open", label: "Açık" },
+  const kitchenStatusOptions = [
     { value: "pending", label: "Yeni" },
     { value: "preparing", label: "Hazırlanıyor" },
     { value: "ready", label: "Hazır" },
     { value: "late", label: "Geç" },
-    { value: "completed", label: "Tamamlandı" },
   ];
+
+  let statusOptions = $derived([
+    { value: "all", label: "Tümü" },
+    { value: "open", label: "Açık" },
+    ...(settings.kitchenFlow ? kitchenStatusOptions : []),
+    { value: "completed", label: "Tamamlandı" },
+  ]);
+
+  // A kitchen filter left selected after kitchen tracking was turned off.
+  $effect(() => {
+    if (!statusOptions.some((option) => option.value === statusFilter)) statusFilter = "all";
+  });
 
   const dateOptions = [
     { value: "today", label: "Bugün" },
@@ -179,6 +190,15 @@
   function openInPos(ticket) {
     openTicket(ticket.id);
     pos.screen = "pos";
+  }
+
+  function removeTicket(ticket) {
+    const paid = hasPaidLines(ticket);
+    const message = paid
+      ? `${ticket.table} adisyonu silinsin mi? Ödenmiş tutarı da günün satışlarından düşer.`
+      : `${ticket.table} adisyonu silinsin mi?`;
+    if (!confirm(message)) return;
+    deleteTicket(ticket.id);
   }
 
   function hasPaidLines(ticket) {
@@ -366,6 +386,15 @@
                 >
                   <Receipt size={14} />
                   Fiş
+                </button>
+                <button
+                  class="btn sm ghost delete"
+                  onclick={() => removeTicket(ticket)}
+                  title="Adisyonu sil"
+                  aria-label="{ticket.table} adisyonunu sil"
+                >
+                  <Trash2 size={14} />
+                  Sil
                 </button>
               </div>
             </li>
@@ -630,6 +659,11 @@
     gap: var(--space-2);
     padding: var(--space-3) var(--space-4);
     border-top: 1px solid var(--border);
+  }
+
+  .order-foot .delete {
+    margin-left: auto;
+    color: var(--danger-strong);
   }
 
   .load-more { align-self: center; }
