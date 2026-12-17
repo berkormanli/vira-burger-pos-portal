@@ -21,6 +21,7 @@
     QR_FIELD_MISSING,
     createCategory,
     renameCategory,
+    setCategoryQrHidden,
     deleteCategory,
     createItem,
     updateItem,
@@ -37,6 +38,7 @@
 
   let activeCategoryId = $state("");
   let categoryDraft = $state("");
+  let categoryQrHidden = $state(false);
   let categoryRename = $state("");
   let renamingId = $state("");
   let itemDraft = $state(emptyItemDraft());
@@ -79,8 +81,25 @@
   }
 
   async function handleAddCategory() {
-    const ok = await run(() => createCategory(categoryDraft), "Kategori eklendi.");
-    if (ok) categoryDraft = "";
+    const wantHidden = categoryQrHidden;
+    const ok = await run(async () => {
+      const created = await createCategory(categoryDraft, { qrHidden: wantHidden });
+      if (wantHidden && created.qr_hidden === undefined) {
+        pushToast(`Kategori eklendi ama QR menüde görünecek. ${QR_FIELD_MISSING}`, "warning");
+      }
+    }, "Kategori eklendi.");
+    if (ok) {
+      categoryDraft = "";
+      categoryQrHidden = false;
+    }
+  }
+
+  async function toggleCategoryQrHidden(category) {
+    const hide = !isQrHidden(category);
+    await run(
+      () => setCategoryQrHidden(category.id, hide),
+      hide ? `${category.name} QR menüde gizlendi.` : `${category.name} QR menüde gösteriliyor.`,
+    );
   }
 
   async function handleRenameCategory() {
@@ -242,12 +261,24 @@
             {:else}
               <button
                 class="category-name"
+                class:qr-hidden={isQrHidden(category)}
                 onclick={() => (activeCategoryId = category.id)}
               >
-                {category.name}
+                <span class="category-label">{category.name}</span>
                 <span class="count">{itemsOfCategory(category.id).length}</span>
               </button>
               <div class="category-actions">
+                <button
+                  class="btn icon"
+                  class:active-toggle={isQrHidden(category)}
+                  onclick={() => toggleCategoryQrHidden(category)}
+                  disabled={busy}
+                  aria-pressed={isQrHidden(category)}
+                  title={isQrHidden(category) ? "QR menüde göster" : "QR menüde gizle"}
+                  aria-label="{category.name}: QR menüde gizle"
+                >
+                  {#if isQrHidden(category)}<EyeOff size={14} />{:else}<Eye size={14} />{/if}
+                </button>
                 <button
                   class="btn icon"
                   onclick={() => {
@@ -271,18 +302,25 @@
         {/each}
       </ul>
 
-      <div class="add-row">
-        <input
-          class="input"
-          type="text"
-          placeholder="Yeni kategori adı"
-          bind:value={categoryDraft}
-          onkeydown={(event) => event.key === "Enter" && handleAddCategory()}
-        />
-        <button class="pill soft sm" onclick={handleAddCategory} disabled={busy}>
-          <Plus size={14} />
-          Ekle
-        </button>
+      <div class="add-category">
+        <div class="add-row">
+          <input
+            class="input"
+            type="text"
+            placeholder="Yeni kategori adı"
+            bind:value={categoryDraft}
+            onkeydown={(event) => event.key === "Enter" && handleAddCategory()}
+          />
+          <button class="pill soft sm" onclick={handleAddCategory} disabled={busy}>
+            <Plus size={14} />
+            Ekle
+          </button>
+        </div>
+        <label class="check">
+          <input type="checkbox" bind:checked={categoryQrHidden} />
+          <span class="box">{#if categoryQrHidden}<Check size={12} color="#fff" strokeWidth={3} />{/if}</span>
+          <span>QR menüde gösterme</span>
+        </label>
       </div>
     </section>
 
@@ -293,6 +331,13 @@
           <span class="muted">{items.length} ürün</span>
         {/if}
       </h2>
+
+      {#if activeCategory && isQrHidden(activeCategory)}
+        <p class="category-qr-note">
+          <EyeOff size={14} />
+          Bu kategori QR menüde gizli — içindeki ürünler de müşteri menüsünde gösterilmez.
+        </p>
+      {/if}
 
       {#if !activeCategory}
         <div class="empty">
@@ -558,13 +603,26 @@
     text-align: left;
   }
 
+  .category-label {
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  .category-name.qr-hidden .category-label {
+    color: var(--fg-muted);
+    text-decoration: line-through;
+  }
+
   .count {
     font-size: var(--text-xs);
     color: var(--fg-muted);
     font-variant-numeric: tabular-nums;
+    flex: none;
   }
 
-  .category-actions { display: flex; gap: 2px; }
+  .category-actions { display: flex; gap: 2px; flex: none; }
 
   .rename-row {
     display: flex;
@@ -573,13 +631,31 @@
     width: 100%;
   }
 
-  .add-row {
+  .add-category {
     display: flex;
-    align-items: center;
+    flex-direction: column;
     gap: var(--space-2);
     margin-top: var(--space-3);
     padding-top: var(--space-3);
     border-top: 1px solid var(--border);
+  }
+
+  .add-row {
+    display: flex;
+    align-items: center;
+    gap: var(--space-2);
+  }
+
+  .category-qr-note {
+    display: flex;
+    align-items: center;
+    gap: var(--space-2);
+    padding: var(--space-2) var(--space-3);
+    margin-bottom: var(--space-3);
+    border-radius: var(--radius-md);
+    background: var(--muted);
+    color: var(--fg-muted);
+    font-size: var(--text-xs);
   }
 
   .item-list {

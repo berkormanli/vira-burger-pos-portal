@@ -229,7 +229,7 @@ export function useFallbackMenu(reason = "offline") {
 
 /* ── Category operations ──────────────────────────────────────────────── */
 
-export async function createCategory(name) {
+export async function createCategory(name, { qrHidden = false } = {}) {
   const cleanName = String(name || "").trim();
   if (!cleanName) throw new Error("Kategori adı boş olamaz.");
 
@@ -241,6 +241,7 @@ export async function createCategory(name) {
     name: cleanName,
     order,
     restaurant: menu.restaurantId || "",
+    ...(qrHidden ? { qr_hidden: true } : {}),
   });
   menu.categories = [...menu.categories, created];
   return created;
@@ -257,6 +258,20 @@ export async function renameCategory(id, name) {
   return updated;
 }
 
+export async function setCategoryQrHidden(id, qrHidden) {
+  const updated = await pb
+    .collection("menu_categories")
+    .update(id, { qr_hidden: Boolean(qrHidden) });
+  menu.categories = menu.categories.map((category) =>
+    category.id === id ? updated : category,
+  );
+  // PocketBase drops fields it does not know without an error.
+  if (updated.qr_hidden === undefined) {
+    throw new Error(QR_FIELD_MISSING);
+  }
+  return updated;
+}
+
 export async function deleteCategory(id) {
   await pb.collection("menu_categories").delete(id);
   menu.categories = menu.categories.filter((category) => category.id !== id);
@@ -265,13 +280,13 @@ export async function deleteCategory(id) {
 
 /* ── Item operations ──────────────────────────────────────────────────── */
 
-/** Raised when PocketBase lacks `menu_items.qr_hidden` (migration not run yet). */
+/** Raised when PocketBase lacks the `qr_hidden` field (migration not run yet). */
 export const QR_FIELD_MISSING =
   "PocketBase'de qr_hidden alanı yok. Önce `pnpm pb:migrate` çalıştırılmalı.";
 
-/** Whether the item is left out of the customer QR menu. The POS still sells it. */
-export function isQrHidden(item) {
-  return Boolean(item?.qr_hidden);
+/** Whether the category or item is left out of the customer QR menu. The POS still uses it. */
+export function isQrHidden(record) {
+  return Boolean(record?.qr_hidden);
 }
 
 export async function createItem({ categoryId, name, price, ingredients, qrHidden = false }) {

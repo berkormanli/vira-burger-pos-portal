@@ -84,7 +84,7 @@ Once you have `restaurant.id`, fetch categories scoped to that restaurant and th
 async function loadMenu(restaurantId) {
   const categories = await pb.collection('menu_categories').getFullList({
     sort: 'order',
-    filter: `restaurant = "${restaurantId}"`,
+    filter: `restaurant = "${restaurantId}" && qr_hidden != true`,
   });
 
   if (categories.length === 0) {
@@ -109,11 +109,13 @@ async function loadMenu(restaurantId) {
   }
 
   return {
-    categories: categories.map((cat) => ({
-      id: cat.id,
-      name: cat.name,
-      items: itemsByCategory.get(cat.id) || [],
-    })),
+    categories: categories
+      .map((cat) => ({
+        id: cat.id,
+        name: cat.name,
+        items: itemsByCategory.get(cat.id) || [],
+      }))
+      .filter((cat) => cat.items.length > 0),
     items,
   };
 }
@@ -268,7 +270,7 @@ Putting the two pieces together in a Svelte 5 page:
 
       const cats = await pb.collection('menu_categories').getFullList({
         sort: 'order',
-        filter: `restaurant = "${restaurant.id}"`,
+        filter: `restaurant = "${restaurant.id}" && qr_hidden != true`,
       });
 
       if (cats.length === 0) {
@@ -284,7 +286,9 @@ Putting the two pieces together in a Svelte 5 page:
       const byCat = new Map(cats.map((c) => [c.id, []]));
       for (const item of items) byCat.get(item.category)?.push(item);
 
-      categories = cats.map((c) => ({ ...c, items: byCat.get(c.id) || [] }));
+      categories = cats
+        .map((c) => ({ ...c, items: byCat.get(c.id) || [] }))
+        .filter((c) => c.items.length > 0);
     } catch (err) {
       if (err?.status === 404) {
         loadError = 'QR kodu geçersiz. Lütfen masadaki karekodu tarayın.';

@@ -30,6 +30,7 @@ This collection stores the categories of the menu (e.g., Burgers, Sides, Drinks)
 | `name` | `text` | Yes | The display name of the category (e.g., "Burgerler") |
 | `order` | `number` | No | An optional number used for sorting the categories in the UI |
 | `restaurant` | `relation` | No | Optional pointer to a `restaurants` record. Lets the POS portal keep a separate menu per restaurant. When unset, the category is treated as "unassigned" / shared. |
+| `qr_hidden` | `bool` | No | When `true`, the category and all of its items are sold at the POS only and must **not** be shown in the customer QR menu. Missing/`false` means visible. |
 
 ---
 
@@ -123,6 +124,11 @@ If the other app needs the raw JSON schema (the exact format expected by PocketB
         "collectionId": "<restaurants_collection_id>",
         "cascadeDelete": false,
         "maxSelect": 1
+      },
+      {
+        "name": "qr_hidden",
+        "type": "bool",
+        "required": false
       }
     ],
     "listRule": "",
