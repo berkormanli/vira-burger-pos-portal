@@ -91,10 +91,12 @@ async function loadMenu(restaurantId) {
     return { categories: [], items: [] };
   }
 
+  // Items marked `qr_hidden` are sold at the POS only (extras, option
+  // products) and must not appear in the customer menu.
   const items = await pb.collection('menu_items').getFullList({
-    filter: categories
+    filter: `qr_hidden != true && (${categories
       .map((cat) => `category = "${cat.id}"`)
-      .join(' || '),
+      .join(' || ')})`,
   });
 
   // Group items by category for easier rendering.
@@ -276,7 +278,7 @@ Putting the two pieces together in a Svelte 5 page:
       }
 
       const items = await pb.collection('menu_items').getFullList({
-        filter: cats.map((c) => `category = "${c.id}"`).join(' || '),
+        filter: `qr_hidden != true && (${cats.map((c) => `category = "${c.id}"`).join(' || ')})`,
       });
 
       const byCat = new Map(cats.map((c) => [c.id, []]));

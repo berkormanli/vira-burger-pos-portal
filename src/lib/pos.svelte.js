@@ -2,6 +2,7 @@ import { settings } from "./settings.svelte.js";
 import { isSameDay, minutesSince, uid } from "./format.js";
 import { sessionDisplayName } from "./session.svelte.js";
 import { recipeUsage } from "./inventory.svelte.js";
+import { menu } from "./menu.svelte.js";
 
 /**
  * The terminal's own state: open tickets, the working order in the order
@@ -13,6 +14,15 @@ const TICKET_STORAGE_KEY = "vira_pos_tickets_v1";
 const TABLE_STATE_STORAGE_KEY = "vira_pos_table_states_v1";
 
 export const LATE_MINUTES = 20;
+
+/** "online": paid on a delivery platform before the order reached the POS. */
+const PAYMENT_METHODS = ["cash", "card", "online"];
+
+export function paymentMethodLabel(method) {
+  if (method === "card") return "Kart";
+  if (method === "online") return "Online";
+  return "Nakit";
+}
 
 export const pos = $state({
   screen: "pos",
@@ -137,7 +147,7 @@ export function sanitizeTicket(raw) {
     kitchenStatus: ["pending", "preparing", "ready"].includes(raw.kitchenStatus)
       ? raw.kitchenStatus
       : "pending",
-    paymentMethod: raw.paymentMethod === "card" ? "card" : "cash",
+    paymentMethod: PAYMENT_METHODS.includes(raw.paymentMethod) ? raw.paymentMethod : "cash",
     items,
   };
 }
@@ -729,6 +739,8 @@ export function dayStats(reference = new Date()) {
     for (const line of ticket.items) {
       if (line.status !== "paid") continue;
       revenue += line.price * line.quantity;
+      // Discount lines lower the revenue but are not products sold.
+      if (line.price < 0) continue;
       const key = line.name;
       const entry = soldItems.get(key) || { name: key, quantity: 0, total: 0 };
       entry.quantity += line.quantity;
@@ -744,11 +756,151 @@ export function dayStats(reference = new Date()) {
     revenue,
     average: closedCount ? revenue / closedCount : 0,
     openCount: dayTickets.filter((ticket) => ticket.status === "open").length,
-    topItems: [...soldItems.values()].sort((a, b) => b.quantity - a.quantity).slice(0, 5),
+    /** Every product paid today, best sellers first. */
+    soldItems: [...soldItems.values()].sort(
+      (a, b) => b.quantity - a.quantity || b.total - a.total || a.name.localeCompare(b.name, "tr"),
+    ),
   };
 }
 
 /* ── Sound ────────────────────────────────────────────────────────────── */
+
+/* ── Delivery platform orders ─────────────────────────────────────────── */
+
+/** Every imported platform order is grouped under this pseudo table. */
+export const ONLINE_TABLE = { id: "online", name: "Online sipariş" };
+
+function foldName(text) {
+  return String(text || "")
+    .toLocaleLowerCase("tr-TR")
+    .replace(/[^\p{L}\p{N}]+/gu, " ")
+    .trim();
+}
+
+/** The menu item a platform line refers to: exact name first, then a unique partial match. */
+function matchMenuItem(name) {
+  const needle = foldName(name);
+  if (!needle) return null;
+  const exact = menu.items.find((item) => foldName(item.name) === needle);
+  if (exact) return exact;
+  const partial = menu.items.filter((item) => {
+    const candidate = foldName(item.name);
+    return candidate && (needle.includes(candidate) || candidate.includes(needle));
+  });
+  return partial.length === 1 ? partial[0] : null;
+}
+
+/**
+ * Records an order taken on a delivery platform (sent by the vendor-portal
+ * userscript, see scripts/online-order-bridge.user.js) as a paid adisyon,
+ * so it counts toward the day's sales and the material usage.
+ *
+ * `order` = { platform, orderNo?, customer?, note?, total?, discount?, items: [{ name, quantity, total }] }
+ * where `total` of an item is the line total, `discount` the seller discount
+ * shown by the platform and `total` of the order what the customer paid.
+ * Orders are de-duplicated by order number; without one, by `fallbackId`
+ * (the bridge's queue entry), so two identical orders are never merged.
+ *
+ * Returns { status: "imported" | "duplicate" | "invalid", ticket?, unmatched?, mismatch? }
+ * where `mismatch` is set when line totals − discount ≠ order total, i.e. the
+ * page was read wrong (an option row counted as a product, a missed line…).
+ */
+export function importExternalOrder(order, { fallbackId = "" } = {}) {
+  const items = Array.isArray(order?.items)
+    ? order.items
+        .map((item) => ({
+          name: String(item?.name || "").trim(),
+          quantity: Math.max(1, Math.round(Number(item?.quantity) || 1)),
+          total: Number(item?.total) || 0,
+        }))
+        .filter((item) => item.name)
+    : [];
+  if (!items.length) return { status: "invalid" };
+
+  const platform = String(order.platform || "Online").trim();
+  const orderNo = String(order.orderNo || "").trim();
+  const key = (orderNo || fallbackId || uid("x")).replace(/[^\w-]/g, "");
+  const id = `ON-${key}`;
+
+  if (pos.tickets.some((ticket) => ticket.id === id)) {
+    return { status: "duplicate", ticket: pos.tickets.find((ticket) => ticket.id === id) };
+  }
+
+  const now = new Date().toISOString();
+  const receiptId = `F-${key.slice(-12)}`;
+  const unmatched = [];
+
+  const lines = items.map((item) => {
+    const product = matchMenuItem(item.name);
+    if (!product) unmatched.push(item.name);
+    const price = item.total ? item.total / item.quantity : Number(product?.price) || 0;
+    return {
+      lineId: uid("line"),
+      productId: product?.id || "",
+      name: product?.name || item.name,
+      price,
+      quantity: item.quantity,
+      sentQuantity: item.quantity,
+      ingredients: [],
+      removedIngredients: [],
+      note: "",
+      status: "paid",
+      paidAt: now,
+      paidReceiptId: receiptId,
+      usage: product ? recipeUsage(product.id, item.quantity) : null,
+    };
+  });
+
+  // What the platform pays out can be lower than the line prices (seller
+  // discounts): the gap is booked as a discount line so revenue stays true.
+  const linesTotal = lines.reduce((sum, line) => sum + line.price * line.quantity, 0);
+  const paid = Number(order.total);
+  const discount = Number(order.discount);
+  const mismatch =
+    Number.isFinite(paid) &&
+    paid > 0 &&
+    Math.abs(linesTotal - (Number.isFinite(discount) ? discount : 0) - paid) > 0.009
+      ? { linesTotal, discount: Number.isFinite(discount) ? discount : 0, total: paid }
+      : null;
+  if (Number.isFinite(paid) && paid > 0 && linesTotal - paid > 0.009) {
+    lines.push({
+      lineId: uid("line"),
+      productId: "",
+      name: `${platform} indirimi`,
+      price: -(linesTotal - paid),
+      quantity: 1,
+      sentQuantity: 1,
+      ingredients: [],
+      removedIngredients: [],
+      note: "",
+      status: "paid",
+      paidAt: now,
+      paidReceiptId: receiptId,
+      usage: null,
+    });
+  }
+
+  const ticket = {
+    id,
+    tableId: ONLINE_TABLE.id,
+    table: ONLINE_TABLE.name,
+    guestName: String(order.customer || "").trim(),
+    note: [`${platform}${orderNo ? ` #${orderNo}` : ""}`, String(order.note || "").trim()]
+      .filter(Boolean)
+      .join(" · "),
+    createdAt: now,
+    updatedAt: now,
+    closedAt: now,
+    status: "closed",
+    kitchenStatus: "completed",
+    paymentMethod: "online",
+    items: lines,
+  };
+
+  pos.tickets = [...pos.tickets, ticket];
+  persistTickets();
+  return { status: "imported", ticket, unmatched, mismatch };
+}
 
 let audioContext = null;
 

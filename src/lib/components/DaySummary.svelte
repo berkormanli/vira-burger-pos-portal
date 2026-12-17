@@ -4,6 +4,7 @@
   import { formatCurrency, formatNumber } from "../format.js";
 
   let stats = $derived(dayStats());
+  let soldCount = $derived(stats.soldItems.reduce((sum, item) => sum + item.quantity, 0));
 </script>
 
 <section class="day">
@@ -29,15 +30,18 @@
 
   <section class="card">
     <div class="card-head">
-      <h2 class="card-title">En çok satanlar</h2>
+      <h2 class="card-title">Bugün satılanlar</h2>
       <p class="help">
-        Adisyonların tamamı ve geçmiş kayıtlar için “Tüm Adisyonlar” sekmesini kullanın.
+        {#if stats.soldItems.length}
+          {stats.soldItems.length} çeşit ürün, toplam {formatNumber(soldCount)} adet ·
+        {/if}
+        Geçmiş kayıtlar için “Tüm Adisyonlar” sekmesini kullanın.
       </p>
     </div>
 
-    {#if stats.topItems.length}
+    {#if stats.soldItems.length}
       <ul class="top-list">
-        {#each stats.topItems as item (item.name)}
+        {#each stats.soldItems as item (item.name)}
           <li>
             <span class="top-name">{item.name}</span>
             <span class="top-qty nowrap">{item.quantity} adet</span>

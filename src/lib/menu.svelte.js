@@ -265,7 +265,16 @@ export async function deleteCategory(id) {
 
 /* ── Item operations ──────────────────────────────────────────────────── */
 
-export async function createItem({ categoryId, name, price, ingredients }) {
+/** Raised when PocketBase lacks `menu_items.qr_hidden` (migration not run yet). */
+export const QR_FIELD_MISSING =
+  "PocketBase'de qr_hidden alanı yok. Önce `pnpm pb:migrate` çalıştırılmalı.";
+
+/** Whether the item is left out of the customer QR menu. The POS still sells it. */
+export function isQrHidden(item) {
+  return Boolean(item?.qr_hidden);
+}
+
+export async function createItem({ categoryId, name, price, ingredients, qrHidden = false }) {
   const cleanName = String(name || "").trim();
   if (!cleanName) throw new Error("Ürün adı boş olamaz.");
   const numericPrice = Number(price);
@@ -278,12 +287,14 @@ export async function createItem({ categoryId, name, price, ingredients }) {
     name: cleanName,
     price: numericPrice,
     ingredients: asIngredients(ingredients),
+    ...(qrHidden ? { qr_hidden: true } : {}),
   });
   menu.items = [...menu.items, created];
+  // The item exists either way; callers warn when `qr_hidden` did not stick.
   return created;
 }
 
-export async function updateItem(id, { name, price, ingredients }) {
+export async function updateItem(id, { name, price, ingredients, qrHidden }) {
   const payload = {};
   if (name !== undefined) {
     const cleanName = String(name).trim();
@@ -300,9 +311,16 @@ export async function updateItem(id, { name, price, ingredients }) {
   if (ingredients !== undefined) {
     payload.ingredients = asIngredients(ingredients);
   }
+  if (qrHidden !== undefined) {
+    payload.qr_hidden = Boolean(qrHidden);
+  }
 
   const updated = await pb.collection("menu_items").update(id, payload);
   menu.items = menu.items.map((item) => (item.id === id ? updated : item));
+  // PocketBase drops fields it does not know without an error.
+  if (qrHidden !== undefined && updated.qr_hidden === undefined) {
+    throw new Error(QR_FIELD_MISSING);
+  }
   return updated;
 }
 

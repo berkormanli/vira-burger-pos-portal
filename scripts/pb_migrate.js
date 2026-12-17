@@ -295,6 +295,16 @@ async function runMigration() {
       required: false,
     });
 
+    // Items left out of the customer QR menu (extras, option products).
+    // The POS still lists and sells them; the QR app filters them out.
+    console.log('\nAdding qr_hidden to menu_items...');
+    const menuItemsCollection = await pb.collections.getOne('menu_items');
+    await ensureField(menuItemsCollection, {
+      name: 'qr_hidden',
+      type: 'bool',
+      required: false,
+    });
+
     console.log('\nMigration completed successfully!');
 
   } catch (err) {

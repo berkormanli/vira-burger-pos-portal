@@ -47,6 +47,7 @@ This collection stores the individual products within the menu categories.
 | `price` | `number` | Yes | The numeric price of the product (minimum: 0) |
 | `ingredients` | `json` | No | A JSON array of strings representing the ingredients (e.g., `["Brioche ekmek", "Et köfte"]`) |
 | `image` | `file` | No | A single primary image for the product. Used in the QR menu. Auto-generates 100x100 and 300x300 thumbnails. |
+| `qr_hidden` | `bool` | No | When `true`, the item is sold at the POS but must **not** be shown in the customer QR menu (extras, option products such as "Ekstra sos"). Missing/`false` means visible. |
 
 > The restaurant for an item is inherited from its `category.restaurant`. Items do not have a direct `restaurant` field to avoid data duplication and drift.
 
@@ -167,6 +168,11 @@ If the other app needs the raw JSON schema (the exact format expected by PocketB
         "maxSize": 5242880,
         "mimeTypes": ["image/png", "image/jpeg", "image/webp"],
         "thumbs": ["100x100", "300x300"]
+      },
+      {
+        "name": "qr_hidden",
+        "type": "bool",
+        "required": false
       }
     ],
     "listRule": "",

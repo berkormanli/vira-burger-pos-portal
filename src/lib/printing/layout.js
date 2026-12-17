@@ -325,7 +325,7 @@ export function receiptBlocks(data, profile, business, { kind = "receipt" } = {}
   });
 
   if (!isBill) {
-    blocks.push({ t: "row", left: "Ödeme", right: data.method === "card" ? "Kredi Kartı" : "Nakit" });
+    blocks.push({ t: "row", left: "Ödeme", right: { card: "Kredi Kartı", online: "Online ödeme" }[data.method] || "Nakit" });
     if (data.method === "cash" && Number(data.tendered) > 0) {
       blocks.push({ t: "row", left: "Alınan", right: money(data.tendered, currency) });
       blocks.push({ t: "row", left: "Para üstü", right: money(data.change, currency), bold: true });

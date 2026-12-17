@@ -16,10 +16,11 @@
   import ReceiptPreview from "./lib/components/ReceiptPreview.svelte";
   import ToastHost from "./lib/components/ToastHost.svelte";
 
-  import { pos, loadTickets, pushToast } from "./lib/pos.svelte.js";
+  import { pos, loadTickets, pushToast, importExternalOrder } from "./lib/pos.svelte.js";
   import { menu, loadMenu, useFallbackMenu, subscribeToMenu } from "./lib/menu.svelte.js";
   import { session, restoreSession } from "./lib/session.svelte.js";
   import { settings } from "./lib/settings.svelte.js";
+  import { formatCurrency } from "./lib/format.js";
   import { loadInventory } from "./lib/inventory.svelte.js";
 
   let showSettings = $state(false);
@@ -43,13 +44,66 @@
     await loadInventory();
   }
 
+  /**
+   * Orders from the delivery platform's vendor portal arrive through the
+   * userscript in scripts/online-order-bridge.user.js, which posts them to
+   * this window once the POS has said it is ready.
+   */
+  let bridgeReady = false;
+
+  function announceReady() {
+    window.postMessage({ type: "vira-pos:ready" }, window.location.origin);
+  }
+
+  function handleBridgeMessage(event) {
+    if (event.source !== window || event.origin !== window.location.origin) return;
+    const data = event.data;
+    // The userscript may load after the POS announced itself.
+    if (data?.type === "vira-pos:bridge-hello") {
+      if (bridgeReady) announceReady();
+      return;
+    }
+    if (data?.type !== "vira-pos:external-order" || !Array.isArray(data.orders)) return;
+    if (!bridgeReady) return;
+
+    const ack = [];
+    for (const entry of data.orders) {
+      const result = importExternalOrder(entry?.order, { fallbackId: String(entry?.id || "") });
+      ack.push(entry?.id);
+      const no = entry?.order?.orderNo ? ` #${entry.order.orderNo}` : "";
+      const label = `${entry?.order?.platform || "Online"} siparişi${no}`;
+      if (result.status === "imported") {
+        pushToast(`${label} adisyonlara eklendi.`, "success");
+        if (result.unmatched.length) {
+          pushToast(`Menüde bulunamayan ürünler (stok düşülmedi): ${result.unmatched.join(", ")}`, "warning");
+        }
+        if (result.mismatch) {
+          const { linesTotal, discount, total } = result.mismatch;
+          pushToast(
+            `${label} tutarı tutmuyor (ürünler ${formatCurrency(linesTotal)} − indirim ${formatCurrency(discount)} ≠ toplam ${formatCurrency(total)}). Adisyonu kontrol edin.`,
+            "warning",
+          );
+        }
+      } else if (result.status === "duplicate") {
+        pushToast(`${label} zaten adisyonlarda, tekrar eklenmedi.`, "info");
+      } else if (result.status === "invalid") {
+        pushToast("Online siparişte ürün okunamadı, adisyon açılmadı.", "error");
+      }
+    }
+    window.postMessage({ type: "vira-pos:external-order-ack", ids: ack }, window.location.origin);
+  }
+
   onMount(() => {
     restoreSession();
     loadTickets();
+    window.addEventListener("message", handleBridgeMessage);
 
     let unsubscribe = null;
 
     reloadMenu().then(() => {
+      // Menu items (and recipes) are loaded: platform lines can be matched now.
+      bridgeReady = true;
+      announceReady();
       if (menu.offline) return;
       subscribeToMenu(() => {
         pushToast("Menü güncellendi.", "info");
@@ -60,6 +114,7 @@
 
     return () => {
       unsubscribe?.();
+      window.removeEventListener("message", handleBridgeMessage);
     };
   });
 

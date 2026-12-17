@@ -18,6 +18,7 @@
   import { menu, itemsOfCategory } from "../menu.svelte.js";
   import { pushToast } from "../pos.svelte.js";
   import { formatCurrency } from "../format.js";
+  import SearchSelect from "./SearchSelect.svelte";
 
   let { onEditMaterials } = $props();
 
@@ -50,6 +51,20 @@
       (recipe) => selectedId && !recipeDependsOn(recipe.menu_item, selectedId),
     ),
   );
+  /** Options of the ingredient picker: raw materials, then recipes usable as one. */
+  let sourceGroups = $derived([
+    {
+      label: "Malzemeler",
+      options: inventory.materials.map((option) => ({ value: `m:${option.id}`, label: option.name })),
+    },
+    {
+      label: "Reçeteler",
+      options: recipeOptions.map((option) => ({
+        value: `r:${option.menu_item}`,
+        label: itemName(option.menu_item),
+      })),
+    },
+  ]);
   let hasSources = $derived(inventory.materials.length > 0 || recipeOptions.length > 0);
 
   function emptyBatch() {
@@ -323,21 +338,13 @@
         <div class="components">
           {#each draft as row, index (index)}
             <div class="component">
-              <select class="select" bind:value={row.source} aria-label="Malzeme">
-                <option value="">Malzeme seçin</option>
-                <optgroup label="Malzemeler">
-                  {#each inventory.materials as option (option.id)}
-                    <option value={`m:${option.id}`}>{option.name}</option>
-                  {/each}
-                </optgroup>
-                {#if recipeOptions.length}
-                  <optgroup label="Reçeteler">
-                    {#each recipeOptions as option (option.id)}
-                      <option value={`r:${option.menu_item}`}>{itemName(option.menu_item)}</option>
-                    {/each}
-                  </optgroup>
-                {/if}
-              </select>
+              <SearchSelect
+                bind:value={row.source}
+                groups={sourceGroups}
+                placeholder="Malzeme seçin veya arayın"
+                ariaLabel="Malzeme"
+                emptyText="Eşleşen malzeme yok"
+              />
               <label class="qty">
                 <input
                   class="input"

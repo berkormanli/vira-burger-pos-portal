@@ -1,6 +1,6 @@
 <script>
   import { Printer, X, Settings2, LoaderCircle } from "lucide-svelte";
-  import { pos, closeReceipt } from "../pos.svelte.js";
+  import { pos, closeReceipt, paymentMethodLabel } from "../pos.svelte.js";
   import {
     printing,
     activeProfile,
@@ -80,7 +80,7 @@
         <h2>Fiş {receipt.id}</h2>
         <p class="muted head-sub">
           {receipt.table} · {formatCurrency(receipt.total)}
-          · {receipt.method === "card" ? "Kart" : "Nakit"}
+          · {paymentMethodLabel(receipt.method)}
         </p>
       </div>
       <button class="btn icon" onclick={dismiss} aria-label="Kapat">

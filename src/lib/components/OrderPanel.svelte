@@ -114,6 +114,9 @@
         }}
       >
         <option value="">Masa seçin</option>
+        {#if pos.order.tableId && !settings.tables.some((table) => table.id === pos.order.tableId)}
+          <option value={pos.order.tableId}>{pos.order.tableName}</option>
+        {/if}
         {#each settings.tables as table (table.id)}
           <option value={table.id}>{table.name}</option>
         {/each}

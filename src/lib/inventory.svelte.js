@@ -401,6 +401,7 @@ export function expenseReport(tickets, range = "today", now = new Date()) {
   let revenue = 0;
   let cost = 0;
   let uncostedRevenue = 0;
+  let costedRevenue = 0;
 
   for (const ticket of tickets) {
     for (const line of ticket.items) {
@@ -408,6 +409,11 @@ export function expenseReport(tickets, range = "today", now = new Date()) {
       if (!inRange(line.paidAt || ticket.closedAt || ticket.createdAt, range, now)) continue;
 
       const lineRevenue = line.price * line.quantity;
+      // Discount lines (online platform orders) lower revenue; they have no recipe.
+      if (line.price < 0) {
+        revenue += lineRevenue;
+        continue;
+      }
       const usage =
         Array.isArray(line.usage) && line.usage.length
           ? line.usage
@@ -416,7 +422,8 @@ export function expenseReport(tickets, range = "today", now = new Date()) {
 
       revenue += lineRevenue;
       cost += lineCost;
-      if (!usage) uncostedRevenue += lineRevenue;
+      if (usage) costedRevenue += lineRevenue;
+      else uncostedRevenue += lineRevenue;
 
       const product = products.get(line.name) || {
         name: line.name,
@@ -451,7 +458,8 @@ export function expenseReport(tickets, range = "today", now = new Date()) {
     revenue,
     cost,
     profit: revenue - cost,
-    costedRevenue: revenue - uncostedRevenue,
+    // Summed per line: discount lines lower `revenue` but belong to no product.
+    costedRevenue,
     uncostedRevenue,
     materials: [...materials.values()].sort((a, b) => b.cost - a.cost),
     products: [...products.values()].sort((a, b) => b.revenue - a.revenue),

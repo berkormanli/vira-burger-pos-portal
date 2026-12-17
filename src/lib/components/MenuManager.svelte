@@ -9,11 +9,16 @@
     Download,
     RefreshCw,
     ImageOff,
+    Eye,
+    EyeOff,
+    Check,
   } from "lucide-svelte";
   import {
     menu,
     itemsOfCategory,
     itemImageUrl,
+    isQrHidden,
+    QR_FIELD_MISSING,
     createCategory,
     renameCategory,
     deleteCategory,
@@ -33,7 +38,7 @@
   let categoryDraft = $state("");
   let categoryRename = $state("");
   let renamingId = $state("");
-  let itemDraft = $state({ name: "", price: "", ingredients: "" });
+  let itemDraft = $state(emptyItemDraft());
   let editing = $state(null);
   let busy = $state(false);
   let error = $state("");
@@ -51,6 +56,10 @@
       activeCategoryId = menu.categories[0].id;
     }
   });
+
+  function emptyItemDraft() {
+    return { name: "", price: "", ingredients: "", qrHidden: false };
+  }
 
   async function run(action, successMessage) {
     busy = true;
@@ -93,17 +102,20 @@
 
   async function handleAddItem() {
     if (!activeCategory) return;
-    const ok = await run(
-      () =>
-        createItem({
-          categoryId: activeCategory.id,
-          name: itemDraft.name,
-          price: itemDraft.price,
-          ingredients: itemDraft.ingredients,
-        }),
-      "Ürün eklendi.",
-    );
-    if (ok) itemDraft = { name: "", price: "", ingredients: "" };
+    const wantHidden = itemDraft.qrHidden;
+    const ok = await run(async () => {
+      const created = await createItem({
+        categoryId: activeCategory.id,
+        name: itemDraft.name,
+        price: itemDraft.price,
+        ingredients: itemDraft.ingredients,
+        qrHidden: wantHidden,
+      });
+      if (wantHidden && created.qr_hidden === undefined) {
+        pushToast(`Ürün eklendi ama QR menüde görünecek. ${QR_FIELD_MISSING}`, "warning");
+      }
+    }, "Ürün eklendi.");
+    if (ok) itemDraft = emptyItemDraft();
   }
 
   function startEdit(item) {
@@ -126,6 +138,14 @@
       "Ürün güncellendi.",
     );
     if (ok) editing = null;
+  }
+
+  async function toggleQrHidden(item) {
+    const hide = !isQrHidden(item);
+    await run(
+      () => updateItem(item.id, { qrHidden: hide }),
+      hide ? `${item.name} QR menüde gizlendi.` : `${item.name} QR menüde gösteriliyor.`,
+    );
   }
 
   async function handleDeleteItem(item) {
@@ -331,7 +351,12 @@
                 </div>
               {:else}
                 <div class="item-body">
-                  <strong>{item.name}</strong>
+                  <strong>
+                    {item.name}
+                    {#if isQrHidden(item)}
+                      <span class="pill sm qr-hidden-tag">QR menüde gizli</span>
+                    {/if}
+                  </strong>
                   <p class="item-desc">
                     {(item.ingredients || []).join(" · ") || "Malzeme girilmemiş"}
                   </p>
@@ -358,6 +383,17 @@
                       <ImageOff size={15} />
                     </button>
                   {/if}
+                  <button
+                    class="btn icon"
+                    class:active-toggle={isQrHidden(item)}
+                    onclick={() => toggleQrHidden(item)}
+                    disabled={busy}
+                    aria-pressed={isQrHidden(item)}
+                    title={isQrHidden(item) ? "QR menüde göster" : "QR menüde gizle"}
+                    aria-label="{item.name}: QR menüde gizle"
+                  >
+                    {#if isQrHidden(item)}<EyeOff size={15} />{:else}<Eye size={15} />{/if}
+                  </button>
                   <button
                     class="btn icon"
                     onclick={() => startEdit(item)}
@@ -412,6 +448,14 @@
               placeholder="Örn. Et, cheddar, soğan"
               bind:value={itemDraft.ingredients}
             ></textarea>
+          </label>
+          <label class="check">
+            <input type="checkbox" bind:checked={itemDraft.qrHidden} />
+            <span class="box">{#if itemDraft.qrHidden}<Check size={12} color="#fff" strokeWidth={3} />{/if}</span>
+            <span>
+              QR menüde gösterme
+              <small class="muted">— sadece kasadan satılır (ör. ekstra sos, opsiyon ürünler)</small>
+            </span>
           </label>
           <button class="pill soft" onclick={handleAddItem} disabled={busy}>
             <Plus size={16} />
@@ -601,6 +645,17 @@
   }
 
   .item-actions { display: flex; gap: 2px; flex: none; }
+
+  .qr-hidden-tag {
+    margin-left: 6px;
+    padding: 2px 8px;
+    background: var(--muted);
+    color: var(--fg-muted);
+    font-weight: var(--weight-medium);
+    vertical-align: middle;
+  }
+
+  .active-toggle { color: var(--accent-strong); background: var(--accent-soft); }
 
   .item-edit {
     flex: 1 1 auto;
