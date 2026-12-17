@@ -31,6 +31,7 @@
   } from "../menu.svelte.js";
   import { pushToast } from "../pos.svelte.js";
   import { formatCurrency } from "../format.js";
+  import { describePocketBaseError } from "../pocketbase.js";
 
   let { onReloadMenu } = $props();
 
@@ -69,7 +70,7 @@
       if (successMessage) pushToast(successMessage, "success");
       return true;
     } catch (err) {
-      error = err?.message || "İşlem tamamlanamadı.";
+      error = describePocketBaseError(err);
       pushToast(error, "error");
       return false;
     } finally {

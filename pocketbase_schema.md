@@ -44,7 +44,7 @@ This collection stores the individual products within the menu categories.
 | :--- | :--- | :--- | :--- |
 | `category` | `relation` | Yes | A relation field pointing to a record in the `menu_categories` collection. Used to group the items. |
 | `name` | `text` | Yes | The display name of the product (e.g., "Classic Burger") |
-| `price` | `number` | Yes | The numeric price of the product (minimum: 0) |
+| `price` | `number` | No | The numeric price of the product (minimum: 0; `required: false` allows `0` since PocketBase treats `required: true` on `number` as non-zero) |
 | `ingredients` | `json` | No | A JSON array of strings representing the ingredients (e.g., `["Brioche ekmek", "Et köfte"]`) |
 | `image` | `file` | No | A single primary image for the product. Used in the QR menu. Auto-generates 100x100 and 300x300 thumbnails. |
 | `qr_hidden` | `bool` | No | When `true`, the item is sold at the POS but must **not** be shown in the customer QR menu (extras, option products such as "Ekstra sos"). Missing/`false` means visible. |
@@ -151,7 +151,7 @@ If the other app needs the raw JSON schema (the exact format expected by PocketB
       {
         "name": "price",
         "type": "number",
-        "required": true,
+        "required": false,
         "min": 0
       },
       {

@@ -58,6 +58,20 @@ async function ensureField(collection, fieldDef) {
   return updated;
 }
 
+async function patchField(collection, fieldName, patch) {
+  const fields = collection.fields || [];
+  const current = fields.find((f) => f.name === fieldName);
+  if (!current || Object.entries(patch).every(([key, value]) => current[key] === value)) {
+    console.log(`! ${collection.name}.${fieldName} already up to date, skipping.`);
+    return collection;
+  }
+  const updated = await pb.collections.update(collection.id, {
+    fields: fields.map((f) => (f.name === fieldName ? { ...f, ...patch } : f)),
+  });
+  console.log(`✓ ${collection.name}.${fieldName} updated.`);
+  return updated;
+}
+
 async function ensureRestaurantRecord(name) {
   const existing = await pb.collection('restaurants')
     .getFirstListItem(`name="${name.replace(/"/g, '\\"')}"`)
@@ -169,7 +183,7 @@ async function runMigration() {
         {
           name: 'price',
           type: 'number',
-          required: true,
+          required: false,
           min: 0,
         },
         {
@@ -298,10 +312,17 @@ async function runMigration() {
     // Items left out of the customer QR menu (extras, option products).
     // The POS still lists and sells them; the QR app filters them out.
     console.log('\nAdding qr_hidden to menu_items...');
-    const menuItemsCollection = await pb.collections.getOne('menu_items');
-    await ensureField(menuItemsCollection, {
+    let menuItemsCollection = await pb.collections.getOne('menu_items');
+    menuItemsCollection = await ensureField(menuItemsCollection, {
       name: 'qr_hidden',
       type: 'bool',
+      required: false,
+    });
+
+    // PocketBase treats `required: true` on a number field as "nonzero",
+    // rejecting 0 TL items (e.g. free extras, options, prep recipes).
+    console.log('\nUpdating menu_items.price to allow 0...');
+    menuItemsCollection = await patchField(menuItemsCollection, 'price', {
       required: false,
     });
 

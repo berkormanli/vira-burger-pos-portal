@@ -277,7 +277,8 @@ export function isQrHidden(item) {
 export async function createItem({ categoryId, name, price, ingredients, qrHidden = false }) {
   const cleanName = String(name || "").trim();
   if (!cleanName) throw new Error("Ürün adı boş olamaz.");
-  const numericPrice = Number(price);
+  const numericPrice =
+    price === "" || price === null || price === undefined ? 0 : Number(price);
   if (!Number.isFinite(numericPrice) || numericPrice < 0) {
     throw new Error("Fiyat geçerli bir sayı olmalı.");
   }
@@ -302,7 +303,7 @@ export async function updateItem(id, { name, price, ingredients, qrHidden }) {
     payload.name = cleanName;
   }
   if (price !== undefined) {
-    const numericPrice = Number(price);
+    const numericPrice = price === "" || price === null ? 0 : Number(price);
     if (!Number.isFinite(numericPrice) || numericPrice < 0) {
       throw new Error("Fiyat geçerli bir sayı olmalı.");
     }
