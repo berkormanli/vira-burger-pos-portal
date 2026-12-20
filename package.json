@@ -10,7 +10,8 @@
     "preview": "vite preview",
     "pb:migrate": "node scripts/pb_migrate.js",
     "pb:import-menu": "node scripts/pb_import_default_menu.js",
-    "pb:import-menu:dry-run": "node scripts/pb_import_default_menu.js --dry-run"
+    "pb:import-menu:dry-run": "node scripts/pb_import_default_menu.js --dry-run",
+    "mock:trendyol": "vite mocks/trendyol --port 5180 --strictPort"
   },
   "devDependencies": {
     "@sveltejs/adapter-static": "^3.0.10",

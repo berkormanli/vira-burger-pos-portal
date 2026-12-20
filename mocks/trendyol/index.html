@@ -1,0 +1,336 @@
+<!doctype html>
+<html lang="tr">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Trendyol satıcı paneli – yerel mock</title>
+  <!--
+    Online sipariş köprüsünü (scripts/online-order-bridge.user.js) denemek için
+    sipariş detayı sayfasının yerel taklidi. Sadece betiğin kullandıkları var:
+      - bl-button[data-testid="print-receipt-button"] (asıl <button> shadow root içinde)
+      - .order-details-item-list > .order-item--product satırları
+        (.order-item--product__name, .order-item__count, .order-item__total-price)
+      - "Satıcı İndirim Tutarı: …₺" ve "Toplam: …₺" metinleri
+      - sipariş numarası metni
+    Sınıf adları ve data-v-* öznitelikleri ekran görüntülerinden alındı.
+  -->
+  <style>
+    :root { font: 14px/1.45 system-ui, -apple-system, "Segoe UI", sans-serif; color: #1b1b1f; }
+    body { margin: 0; background: #f3f4f6; }
+    .mock-bar {
+      display: flex; flex-wrap: wrap; align-items: center; gap: 10px;
+      padding: 10px 16px; background: #1b1b1f; color: #fff; font-size: 13px;
+    }
+    .mock-bar strong { margin-right: 6px; }
+    .mock-bar select, .mock-bar button, .mock-bar label { font: inherit; }
+    .mock-bar select, .mock-bar button { padding: 5px 8px; border-radius: 6px; border: 0; }
+    .mock-bar .spacer { flex: 1; }
+    .layout { display: grid; grid-template-columns: minmax(0, 1fr) 320px; gap: 16px; padding: 16px; }
+    @media (max-width: 900px) { .layout { grid-template-columns: minmax(0, 1fr); } }
+
+    .order-details { background: #fff; border-radius: 10px; box-shadow: 0 1px 3px rgba(0,0,0,.08); }
+    .order-details-header {
+      display: flex; justify-content: space-between; align-items: center; gap: 12px;
+      padding: 14px 18px; border-bottom: 1px solid #e6e7ea;
+    }
+    .order-details-header h4 { margin: 0; font-size: 16px; }
+    .order-details-info-content { padding: 12px 18px; color: #555; border-bottom: 1px solid #e6e7ea; }
+    .order-details-item-list { padding: 12px 18px; }
+    .order-item-list__title { margin: 0 0 8px; font-size: 14px; }
+    .order-note { margin: 0 0 10px; padding: 8px 10px; background: #fff8e6; border-radius: 6px; }
+    .order-item-list__grid {
+      display: grid; grid-template-columns: minmax(0, 1fr) 70px 110px; gap: 12px;
+      align-items: start; padding: 10px 0; border-bottom: 1px solid #eef0f2;
+    }
+    .order-item--header p { margin: 0; font-weight: 600; color: #666; }
+    .order-item p { margin: 0; }
+    .order-item--product__name { font-weight: 600; }
+    .order-item--product__desc { color: #777; font-size: 12px; margin-top: 2px; }
+    .order-item--option { padding-left: 16px; color: #555; }
+    .order-item__count, .order-item__total-price { text-align: right; font-variant-numeric: tabular-nums; }
+    .order-summary { padding: 10px 18px 14px; text-align: right; color: #444; }
+    .order-summary p { margin: 2px 0; }
+    .order-summary .total { font-size: 17px; font-weight: 700; color: #1b1b1f; }
+    .order-details-footer { border-top: 1px solid #e6e7ea; padding: 12px 18px; }
+    .details-footer { display: flex; justify-content: space-between; align-items: center; gap: 12px; }
+    .footer-right { display: flex; gap: 10px; }
+
+    .side { display: flex; flex-direction: column; gap: 12px; }
+    .panel { background: #fff; border-radius: 10px; padding: 12px 14px; box-shadow: 0 1px 3px rgba(0,0,0,.08); }
+    .panel h3 { margin: 0 0 8px; font-size: 13px; text-transform: uppercase; letter-spacing: .04em; color: #666; }
+    .log { list-style: none; margin: 0; padding: 0; font: 12px/1.5 ui-monospace, Menlo, monospace; max-height: 280px; overflow: auto; }
+    .log li { padding: 3px 0; border-bottom: 1px dashed #eee; }
+    .log .warn { color: #b3261e; }
+    .log .ok { color: #1f7a4d; }
+    textarea { width: 100%; box-sizing: border-box; min-height: 220px; font: 12px/1.4 ui-monospace, Menlo, monospace; }
+    .hint { color: #666; font-size: 12px; margin: 6px 0 0; }
+  </style>
+</head>
+<body>
+  <div class="mock-bar">
+    <strong>Trendyol mock</strong>
+    <label>Senaryo
+      <select id="scenario"></select>
+    </label>
+    <label>Sipariş no
+      <select id="order-no-place">
+        <option value="inside">detayın içinde</option>
+        <option value="outside">detayın dışında (üst bar)</option>
+        <option value="url">sadece adreste</option>
+        <option value="none">hiç yok</option>
+      </select>
+    </label>
+    <label><input type="checkbox" id="rerender" /> Tıklamada Vue gibi yeniden çiz</label>
+    <span class="spacer"></span>
+    <span id="script-state">Tampermonkey betiği: bekleniyor…</span>
+  </div>
+
+  <div id="outside-order-no" hidden style="padding:8px 16px;background:#fff;border-bottom:1px solid #e6e7ea"></div>
+
+  <div class="layout">
+    <main id="order-host"></main>
+
+    <aside class="side">
+      <section class="panel">
+        <h3>Olay günlüğü</h3>
+        <ul class="log" id="log"></ul>
+      </section>
+      <section class="panel">
+        <h3>Sipariş verisi (JSON)</h3>
+        <textarea id="json" spellcheck="false"></textarea>
+        <button id="apply-json" type="button">Uygula</button>
+        <p class="hint">Ürünler: name, desc, count, total. <code>options</code> verilirse ürünün altında opsiyon satırı olarak çizilir.</p>
+      </section>
+    </aside>
+  </div>
+
+  <template id="order-template">
+    <div data-v-146f95d5 data-v-8f47b12a class="order-details">
+      <div data-v-146f95d5 class="order-details-header">
+        <h4 data-v-146f95d5>Sipariş Detayı <span class="order-no-inside"></span></h4>
+        <bl-button kind="neutral" variant="secondary" data-testid="call-customer-button">Müşteriyi Ara</bl-button>
+      </div>
+      <div data-v-08e02458 class="order-details-info-content"></div>
+      <div data-v-17df28e1 data-v-8f47b12a class="order-details-item-list">
+        <h5 data-v-17df28e1 class="order-item-list__title no-print">Sipariş Listesi</h5>
+        <div data-v-9b4d7a7e class="order-note" hidden><div class="order-note__content"></div></div>
+        <div data-v-17df28e1>
+          <div data-v-17df28e1 class="order-item-list__grid order-item order-item--header">
+            <p data-v-17df28e1 class="font-weight-500">Ürün</p>
+            <p data-v-17df28e1 class="font-weight-500">Adet</p>
+            <p data-v-17df28e1 class="order-item__total-price font-weight-500">Tutar</p>
+          </div>
+          <div data-v-17df28e1 class="order-item-list"></div>
+        </div>
+      </div>
+      <div class="order-summary"></div>
+      <div data-v-146f95d5 data-v-8f47b12a class="order-details-footer">
+        <div data-v-146f95d5 class="details-footer">
+          <div data-v-146f95d5 class="footer-left"></div>
+          <div data-v-146f95d5 class="footer-right">
+            <bl-button data-v-146f95d5 kind="neutral" icon="print" size="large" data-testid="print-receipt-button" class="print-button" variant="primary">Etiketi Yazdır</bl-button>
+            <bl-button data-v-146f95d5 kind="default" variant="primary" size="large" data-testid="order-details-status-action">Sipariş Hazırlandı</bl-button>
+          </div>
+        </div>
+      </div>
+    </div>
+  </template>
+
+  <script>
+    /* ── bl-button: the platform's web component; the real <button> is in an open shadow root ── */
+    customElements.define("bl-button", class extends HTMLElement {
+      constructor() {
+        super();
+        this.attachShadow({ mode: "open" }).innerHTML = `
+          <style>
+            button { font: 600 14px system-ui, sans-serif; padding: 9px 16px; border-radius: 6px; cursor: pointer;
+                     border: 1px solid #d0d3d8; background: #fff; color: #1b1b1f; }
+            :host([variant="primary"]) button { background: #f27a1a; border-color: #f27a1a; color: #fff; }
+            :host([kind="neutral"][variant="primary"]) button { background: #1b1b1f; border-color: #1b1b1f; }
+            button[aria-disabled="true"] { opacity: .5; cursor: not-allowed; }
+          </style>
+          <button class="button has-icon has-content" aria-disabled="false"><slot></slot></button>`;
+      }
+    });
+
+    /* ── Scenarios ── */
+    const SCENARIOS = {
+      "ekran-goruntusu": {
+        label: "Ekran görüntüsündeki sipariş (opsiyon ayrı satır)",
+        orderNo: "1188424617",
+        info: "Paket servis · Kapıda değil, online ödendi",
+        note: "",
+        items: [
+          { name: "Vira Çıtır Tavuk", desc: "(Sizler için reçete edilmiş özel formül ile yatağında dinlendirilmiş 130 - 140 gr çıtır tavuk göğsü, tazecik burger ekmeği, iceberg marul, çıtır tavuk burgerimize özel ev yapımı hazırlanmış dereotlu hardallı sos, dilimlenmiş salatalık turşusu ve yanında ev yapımı patates kızartması.)", count: 1, total: "664,00₺" },
+          { name: "Ekstra Sos", desc: "", count: 1, total: "15,00₺" },
+        ],
+        summary: [
+          "Satıcı İndirim Tutarı: 170,00₺",
+          "Mavi Etiketli Ürünlerde Sepette 649 TL'ye 170 TL İndirim: 170,00₺",
+        ],
+        total: "494,00₺",
+      },
+      "opsiyon-ic-ice": {
+        label: "Opsiyon ürünün içinde (alt satır)",
+        orderNo: "1188424618",
+        info: "Paket servis",
+        note: "Zile basmayın lütfen.",
+        items: [
+          { name: "Vira Çıtır Tavuk", desc: "", count: 1, total: "664,00₺", options: [{ name: "Ekstra Sos", total: "15,00₺" }] },
+        ],
+        summary: ["Satıcı İndirim Tutarı: 170,00₺"],
+        total: "494,00₺",
+      },
+      "coklu": {
+        label: "Çok ürün, çok adet, binlik ayraç",
+        orderNo: "1188424619",
+        info: "Paket servis",
+        note: "",
+        items: [
+          { name: "Buffalo Burger", desc: "", count: 2, total: "820,00₺" },
+          { name: "Çıtır Tavuk Burger", desc: "", count: 3, total: "1.170,00₺" },
+          { name: "Kola 330 ml", desc: "", count: 5, total: "250,00₺" },
+        ],
+        summary: [],
+        total: "2.240,00₺",
+      },
+      "menude-yok": {
+        label: "Menüde olmayan ürün adı",
+        orderNo: "1188424620",
+        info: "Paket servis",
+        note: "",
+        items: [{ name: "Vira Çıtır Tavuk Menü (Büyük)", desc: "", count: 1, total: "720,00₺" }],
+        summary: [],
+        total: "720,00₺",
+      },
+    };
+
+    const $ = (selector) => document.querySelector(selector);
+    const host = $("#order-host");
+    const log = $("#log");
+    let current = structuredClone(SCENARIOS["ekran-goruntusu"]);
+
+    function addLog(message, kind = "") {
+      const item = document.createElement("li");
+      item.className = kind;
+      item.textContent = `${new Date().toLocaleTimeString("tr-TR")}  ${message}`;
+      log.prepend(item);
+    }
+
+    function el(tag, attrs = {}, text = "") {
+      const node = document.createElement(tag);
+      for (const [key, value] of Object.entries(attrs)) node.setAttribute(key, value);
+      if (text) node.textContent = text;
+      return node;
+    }
+
+    function productRow(item) {
+      const row = el("div", { "data-v-17df28e1": "", class: "order-item-list__grid order-item order-item--product" });
+      const left = el("div", { "data-v-17df28e1": "", style: "display: grid;" });
+      const name = el("p", { "data-v-17df28e1": "", class: "order-item--product__name" });
+      name.append(el("span", { "data-v-17df28e1": "" }, item.name), document.createComment("---"));
+      left.append(name);
+      if (item.desc) left.append(el("p", { "data-v-17df28e1": "", class: "order-item--product__desc" }, ` ${item.desc} `));
+      for (const option of item.options || []) {
+        const line = el("p", { "data-v-17df28e1": "", class: "order-item--option" });
+        line.textContent = `+ ${option.name} (${option.total})`;
+        left.append(line);
+      }
+      row.append(
+        left,
+        el("p", { "data-v-17df28e1": "", class: "order-item__count" }, ` ${item.count} `),
+        el("p", { "data-v-17df28e1": "", class: "order-item__total-price" }, ` ${item.total} `),
+      );
+      return row;
+    }
+
+    function render() {
+      const order = current;
+      const fragment = $("#order-template").content.cloneNode(true);
+      const place = $("#order-no-place").value;
+
+      fragment.querySelector(".order-no-inside").textContent = place === "inside" ? `· Sipariş No: ${order.orderNo}` : "";
+      const outside = $("#outside-order-no");
+      outside.hidden = place !== "outside";
+      outside.textContent = place === "outside" ? `Sipariş No: ${order.orderNo}` : "";
+      history.replaceState(null, "", place === "url" ? `/orders/${order.orderNo}` : "/");
+
+      fragment.querySelector(".order-details-info-content").textContent = order.info || "";
+      const note = fragment.querySelector(".order-note");
+      note.hidden = !order.note;
+      note.querySelector(".order-note__content").textContent = order.note ? `Sipariş notu: ${order.note}` : "";
+
+      const list = fragment.querySelector(".order-item-list");
+      for (const item of order.items) list.append(productRow(item));
+
+      const summary = fragment.querySelector(".order-summary");
+      for (const line of order.summary || []) summary.append(el("p", {}, line));
+      summary.append(el("p", { class: "total" }, `Toplam: ${order.total}`));
+
+      host.replaceChildren(fragment);
+      $("#json").value = JSON.stringify(order, null, 2);
+    }
+
+    /* ── What the platform itself does on its buttons (bubble phase, after the userscript's capture listener) ── */
+    host.addEventListener("click", (event) => {
+      const button = event.target.closest?.("bl-button");
+      if (!button) return;
+      const id = button.dataset.testid;
+      if (id === "print-receipt-button") {
+        addLog(`Platform: etiket yazdırıldı (#${current.orderNo})`);
+        if ($("#rerender").checked) {
+          // Like a Vue re-render: the order DOM is replaced right after the click.
+          render();
+          addLog("Platform: sipariş detayı yeniden çizildi");
+        }
+      } else if (id === "order-details-status-action") {
+        addLog(`Platform: sipariş hazırlandı (#${current.orderNo})`);
+      } else if (id === "call-customer-button") {
+        addLog("Platform: müşteri aranıyor");
+      }
+    });
+
+    /* ── Watch the userscript's own toast to report what it did ── */
+    new MutationObserver((records) => {
+      for (const record of records) {
+        for (const node of record.addedNodes) {
+          if (node.nodeType === 1 && node.getAttribute("role") === "status" && !host.contains(node)) {
+            const ok = /gönderildi/i.test(node.textContent);
+            addLog(`Betik: ${node.textContent}`, ok ? "ok" : "warn");
+            $("#script-state").textContent = "Tampermonkey betiği: çalışıyor";
+          }
+        }
+      }
+    }).observe(document.body, { childList: true });
+
+    /* ── Controls ── */
+    const select = $("#scenario");
+    for (const [key, scenario] of Object.entries(SCENARIOS)) {
+      select.append(new Option(scenario.label, key));
+    }
+    select.addEventListener("change", () => {
+      current = structuredClone(SCENARIOS[select.value]);
+      render();
+      addLog(`Senaryo: ${SCENARIOS[select.value].label}`);
+    });
+    $("#order-no-place").addEventListener("change", render);
+    $("#apply-json").addEventListener("click", () => {
+      try {
+        current = JSON.parse($("#json").value);
+        render();
+        addLog("JSON uygulandı");
+      } catch (error) {
+        addLog(`JSON hatalı: ${error.message}`, "warn");
+      }
+    });
+
+    render();
+    addLog("Mock hazır. Etiketi Yazdır'a basınca betiğin bildirimi burada görünür.");
+    setTimeout(() => {
+      if (/bekleniyor/.test($("#script-state").textContent)) {
+        $("#script-state").textContent = "Tampermonkey betiği: henüz tepki yok (Etiketi Yazdır'a bas)";
+      }
+    }, 1500);
+  </script>
+</body>
+</html>
