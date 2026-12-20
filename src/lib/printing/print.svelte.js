@@ -276,54 +276,36 @@ function sanitizeProfile(raw) {
   return profile;
 }
 
-export function loadPrinting() {
-  if (typeof window === "undefined") return;
-
-  let legacyPaper = "80";
-  let legacyAutoPrint = false;
+/** Hints from the settings of the first app version, used on a first run. */
+function legacyHints() {
+  const hints = { paper: "80", autoPrint: false };
   try {
     const legacy = JSON.parse(window.localStorage.getItem(LEGACY_SETTINGS_KEY) || "null");
-    if (legacy?.printerWidth === "58mm") legacyPaper = "58";
-    if (legacy?.autoPrint === true) legacyAutoPrint = true;
+    if (legacy?.printerWidth === "58mm") hints.paper = "58";
+    if (legacy?.autoPrint === true) hints.autoPrint = true;
   } catch {
     // Old settings are only a hint for the first run.
   }
+  return hints;
+}
 
+export function loadPrinting() {
+  if (typeof window === "undefined") return;
+
+  const hints = legacyHints();
   try {
     const raw = JSON.parse(window.localStorage.getItem(STORAGE_KEY) || "null");
     if (raw && typeof raw === "object") {
-      let profiles = Array.isArray(raw.profiles)
-        ? raw.profiles.map(sanitizeProfile).filter(Boolean)
-        : [];
-      if ((raw.presetVersion || 1) < PRESET_VERSION) {
-        // Add the ready-made profiles this terminal has not seen yet.
-        const known = new Set(profiles.map((profile) => profile.id));
-        profiles = [
-          ...profiles,
-          ...presetProfiles(legacyPaper).filter((profile) => !known.has(profile.id)),
-        ];
-      }
-      // Browser profiles first: they are what this terminal prints with.
-      profiles = [
-        ...profiles.filter((profile) => profile.transport === "browser"),
-        ...profiles.filter((profile) => profile.transport !== "browser"),
-      ];
-      printing.profiles = profiles.length ? profiles : presetProfiles(legacyPaper);
-      printing.activeProfileId = raw.activeProfileId || printing.profiles[0].id;
-      printing.kitchenProfileId = raw.kitchenProfileId || "";
-      printing.autoPrintReceipt = Boolean(raw.autoPrintReceipt);
-      printing.autoPrintKitchen = Boolean(raw.autoPrintKitchen);
-      printing.showPreviewAfterPayment = raw.showPreviewAfterPayment !== false;
-      printing.business = { ...DEFAULT_BUSINESS, ...(raw.business || {}) };
+      applyPrinting(raw);
     } else {
-      printing.profiles = presetProfiles(legacyPaper);
+      printing.profiles = presetProfiles(hints.paper);
       // Until a PrintBridge is confirmed, the browser profile is the safe start.
       printing.activeProfileId = "preset-browser";
-      printing.autoPrintReceipt = legacyAutoPrint;
+      printing.autoPrintReceipt = hints.autoPrint;
     }
   } catch (error) {
     console.error("Yazıcı ayarları okunamadı:", error);
-    printing.profiles = presetProfiles(legacyPaper);
+    printing.profiles = presetProfiles(hints.paper);
     printing.activeProfileId = "preset-browser";
   }
 
@@ -332,24 +314,95 @@ export function loadPrinting() {
   }
 }
 
+/**
+ * Applies stored printer settings (from localStorage or PocketBase). With
+ * `keepDeviceChoice`, the printer this terminal prints receipts and kitchen
+ * slips on is kept when it still exists: that choice belongs to the device.
+ */
+export function applyPrinting(raw, { keepDeviceChoice = false } = {}) {
+  if (!raw || typeof raw !== "object") return;
+  const hints = typeof window === "undefined" ? { paper: "80" } : legacyHints();
+
+  let profiles = Array.isArray(raw.profiles)
+    ? raw.profiles.map(sanitizeProfile).filter(Boolean)
+    : [];
+  if ((raw.presetVersion || 1) < PRESET_VERSION) {
+    // Add the ready-made profiles this terminal has not seen yet.
+    const known = new Set(profiles.map((profile) => profile.id));
+    profiles = [
+      ...profiles,
+      ...presetProfiles(hints.paper).filter((profile) => !known.has(profile.id)),
+    ];
+  }
+  // Browser profiles first: they are what this terminal prints with.
+  profiles = [
+    ...profiles.filter((profile) => profile.transport === "browser"),
+    ...profiles.filter((profile) => profile.transport !== "browser"),
+  ];
+
+  const previousActive = printing.activeProfileId;
+  const previousKitchen = printing.kitchenProfileId;
+  printing.profiles = profiles.length ? profiles : presetProfiles(hints.paper);
+  const exists = (id) => Boolean(id) && printing.profiles.some((profile) => profile.id === id);
+
+  printing.activeProfileId =
+    keepDeviceChoice && exists(previousActive)
+      ? previousActive
+      : raw.activeProfileId || printing.profiles[0].id;
+  printing.kitchenProfileId =
+    keepDeviceChoice && (previousKitchen === "" || exists(previousKitchen))
+      ? previousKitchen
+      : raw.kitchenProfileId || "";
+  printing.autoPrintReceipt = Boolean(raw.autoPrintReceipt);
+  printing.autoPrintKitchen = Boolean(raw.autoPrintKitchen);
+  printing.showPreviewAfterPayment = raw.showPreviewAfterPayment !== false;
+  printing.business = { ...DEFAULT_BUSINESS, ...(raw.business || {}) };
+
+  if (!exists(printing.activeProfileId)) {
+    printing.activeProfileId = printing.profiles[0].id;
+  }
+}
+
+/** Printer settings as stored (localStorage and PocketBase). */
+export function printingSnapshot() {
+  return {
+    presetVersion: PRESET_VERSION,
+    profiles: $state.snapshot(printing.profiles),
+    activeProfileId: printing.activeProfileId,
+    kitchenProfileId: printing.kitchenProfileId,
+    autoPrintReceipt: printing.autoPrintReceipt,
+    autoPrintKitchen: printing.autoPrintKitchen,
+    showPreviewAfterPayment: printing.showPreviewAfterPayment,
+    business: $state.snapshot(printing.business),
+  };
+}
+
+export const PRINTING_STORAGE_KEY = STORAGE_KEY;
+
+/** Set by settings-sync.js: called after every local save. */
+let saveHook = null;
+export function onPrintingSaved(fn) {
+  saveHook = fn;
+}
+
 export function savePrinting() {
   if (typeof window === "undefined") return;
   try {
-    window.localStorage.setItem(
-      STORAGE_KEY,
-      JSON.stringify({
-        presetVersion: PRESET_VERSION,
-        profiles: printing.profiles,
-        activeProfileId: printing.activeProfileId,
-        kitchenProfileId: printing.kitchenProfileId,
-        autoPrintReceipt: printing.autoPrintReceipt,
-        autoPrintKitchen: printing.autoPrintKitchen,
-        showPreviewAfterPayment: printing.showPreviewAfterPayment,
-        business: printing.business,
-      }),
-    );
+    window.localStorage.setItem(STORAGE_KEY, JSON.stringify(printingSnapshot()));
   } catch (error) {
     console.error("Yazıcı ayarları kaydedilemedi:", error);
+  }
+  saveHook?.();
+}
+
+/** Writes the local cache only, without notifying the sync. */
+export function cachePrinting() {
+  const hook = saveHook;
+  saveHook = null;
+  try {
+    savePrinting();
+  } finally {
+    saveHook = hook;
   }
 }
 

@@ -1,5 +1,5 @@
 <script>
-  import { onMount } from "svelte";
+  import { onMount, untrack } from "svelte";
   import Rail from "./lib/components/Rail.svelte";
   import TopBar from "./lib/components/TopBar.svelte";
   import MenuGrid from "./lib/components/MenuGrid.svelte";
@@ -22,8 +22,21 @@
   import { settings } from "./lib/settings.svelte.js";
   import { formatCurrency } from "./lib/format.js";
   import { loadInventory } from "./lib/inventory.svelte.js";
+  import { startSettingsSync, stopSettingsSync } from "./lib/settings-sync.svelte.js";
 
   let showSettings = $state(false);
+  /** Set once the first menu load has picked the terminal's restaurant. */
+  let menuLoaded = $state(false);
+
+  // Shared settings follow the signed-in session and the chosen restaurant.
+  $effect(() => {
+    const restaurantId = settings.restaurantId;
+    if (!session.authenticated || !menuLoaded) {
+      untrack(() => stopSettingsSync());
+      return;
+    }
+    untrack(() => startSettingsSync(restaurantId));
+  });
 
   // Kitchen tracking turned off while the kitchen screen was open.
   $effect(() => {
@@ -101,6 +114,7 @@
     let unsubscribe = null;
 
     reloadMenu().then(() => {
+      menuLoaded = true;
       // Menu items (and recipes) are loaded: platform lines can be matched now.
       bridgeReady = true;
       announceReady();

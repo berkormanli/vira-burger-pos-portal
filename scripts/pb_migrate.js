@@ -336,6 +336,37 @@ async function runMigration() {
       required: false,
     });
 
+    // Restaurant-wide terminal settings (tables, kitchen flow) and printer
+    // settings, one record per restaurant, shared by its terminals. Signed-in
+    // accounts only: the printer setup is not public.
+    console.log('\nCreating terminal_settings collection...');
+    await getOrCreateCollection({
+      name: 'terminal_settings',
+      type: 'base',
+      fields: [
+        {
+          name: 'restaurant',
+          type: 'relation',
+          required: false,
+          collectionId: restaurants.id,
+          cascadeDelete: true,
+          maxSelect: 1,
+        },
+        { name: 'settings', type: 'json', required: false, maxSize: 2000000 },
+        // Holds the receipt logo as a data URL.
+        { name: 'printing', type: 'json', required: false, maxSize: 5242880 },
+      ],
+      // One record per restaurant, so two terminals cannot both create one.
+      indexes: [
+        'CREATE UNIQUE INDEX `idx_terminal_settings_restaurant` ON `terminal_settings` (`restaurant`)',
+      ],
+      listRule: '@request.auth.id != ""',
+      viewRule: '@request.auth.id != ""',
+      createRule: '@request.auth.id != ""',
+      updateRule: '@request.auth.id != ""',
+      deleteRule: null,
+    });
+
     console.log('\nMigration completed successfully!');
 
   } catch (err) {

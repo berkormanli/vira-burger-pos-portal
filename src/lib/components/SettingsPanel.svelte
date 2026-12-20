@@ -25,6 +25,7 @@
   import { printing, savePrinting, loadPrinting, activeProfile } from "../printing/print.svelte.js";
   import { syncPocketBaseUrl } from "../pocketbase.js";
   import { menu } from "../menu.svelte.js";
+  import { settingsSync } from "../settings-sync.svelte.js";
 
   let { open = false, onClose, onReloadMenu } = $props();
 
@@ -241,6 +242,18 @@
             <span class="help">Bu terminalin menüsü seçilen restorandan okunur.</span>
           </div>
         {/if}
+        <p class="help sync-state" class:warn={settingsSync.status === "error" || settingsSync.status === "local"}>
+          {#if settingsSync.status === "synced"}
+            Masalar, mutfak akışı ve yazıcı ayarları PocketBase'de bu restoranın tüm terminalleriyle ortak tutuluyor.
+            Yazdırılan profil ve ses her terminalde ayrı.
+          {:else if settingsSync.status === "pulling"}
+            Ortak ayarlar PocketBase'den okunuyor…
+          {:else if settingsSync.message}
+            {settingsSync.message}
+          {:else}
+            Ortak ayarlar giriş yapıldıktan sonra PocketBase'den okunur.
+          {/if}
+        </p>
         <button class="pill soft sm" onclick={applyConnection}>
           <Save size={14} />
           Bağlantıyı kaydet
@@ -511,4 +524,5 @@
     .table-list li { grid-template-columns: minmax(0, 1fr) auto; }
     .table-zone { display: none; }
   }
+  .sync-state.warn { color: var(--warning-strong, #a15c00); }
 </style>

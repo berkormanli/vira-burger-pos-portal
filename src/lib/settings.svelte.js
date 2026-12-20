@@ -1,10 +1,22 @@
 /**
- * Terminal settings — persisted locally so a terminal keeps its own setup.
- * The menu itself lives in PocketBase; only the terminal's own preferences
- * (connection, printer, sound, table roster) are stored here.
+ * Terminal settings, cached in localStorage. The restaurant-wide part
+ * (table roster, kitchen flow — see SHARED_SETTING_KEYS) is also kept in
+ * PocketBase per restaurant and shared by every terminal (settings-sync.js).
+ * The connection (PocketBase address, auth collection), the restaurant this
+ * terminal serves and the sound switch stay on the device.
  */
 
-const STORAGE_KEY = "vira_pos_settings_v1";
+export const SETTINGS_STORAGE_KEY = "vira_pos_settings_v1";
+const STORAGE_KEY = SETTINGS_STORAGE_KEY;
+
+/** Settings shared by all terminals of a restaurant through PocketBase. */
+export const SHARED_SETTING_KEYS = ["kitchenFlow", "tables"];
+
+/** Set by settings-sync.js: called after every local save. */
+let saveHook = null;
+export function onSettingsSaved(fn) {
+  saveHook = fn;
+}
 
 const DEFAULT_POCKETBASE_URL =
   import.meta.env.VITE_POCKETBASE_URL || "https://pocketbase.pulsarsoftwares.com";
@@ -55,23 +67,38 @@ export function loadSettings() {
     if (typeof parsed.soundEnabled === "boolean") {
       settings.soundEnabled = parsed.soundEnabled;
     }
-    if (typeof parsed.kitchenFlow === "boolean") {
-      settings.kitchenFlow = parsed.kitchenFlow;
-    }
-    if (Array.isArray(parsed.tables) && parsed.tables.length) {
-      settings.tables = parsed.tables
-        .filter((table) => table && table.id && table.name)
-        .map((table) => ({
-          id: String(table.id),
-          name: String(table.name),
-          zone: String(table.zone || "Salon"),
-        }));
-    }
+    applySharedSettings(parsed);
   } catch (error) {
     console.error("Ayarlar okunamadı:", error);
   }
 
   return settings;
+}
+
+/** Applies the restaurant-wide settings (from localStorage or PocketBase). */
+export function applySharedSettings(parsed) {
+  if (!parsed || typeof parsed !== "object") return;
+  if (typeof parsed.kitchenFlow === "boolean") {
+    settings.kitchenFlow = parsed.kitchenFlow;
+  }
+  if (Array.isArray(parsed.tables) && parsed.tables.length) {
+    const tables = parsed.tables
+      .filter((table) => table && table.id && table.name)
+      .map((table) => ({
+        id: String(table.id),
+        name: String(table.name),
+        zone: String(table.zone || "Salon"),
+      }));
+    if (tables.length) settings.tables = tables;
+  }
+}
+
+/** The restaurant-wide settings, as sent to PocketBase. */
+export function sharedSettingsSnapshot() {
+  return {
+    kitchenFlow: settings.kitchenFlow,
+    tables: settings.tables.map(({ id, name, zone }) => ({ id, name, zone })),
+  };
 }
 
 // Settings are read as soon as the module loads, so every other module (the
@@ -95,6 +122,18 @@ export function saveSettings() {
     );
   } catch (error) {
     console.error("Ayarlar kaydedilemedi:", error);
+  }
+  saveHook?.();
+}
+
+/** Writes the local cache only, without notifying the sync (used when applying PocketBase data). */
+export function cacheSettings() {
+  const hook = saveHook;
+  saveHook = null;
+  try {
+    saveSettings();
+  } finally {
+    saveHook = hook;
   }
 }
 

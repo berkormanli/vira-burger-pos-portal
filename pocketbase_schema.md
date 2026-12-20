@@ -54,6 +54,19 @@ This collection stores the individual products within the menu categories.
 
 ---
 
+## 2b. `terminal_settings` Collection (POS portal only)
+Restaurant-wide settings of the POS terminals, one record per restaurant (unique index on `restaurant`). Not used by the QR menu app; signed-in accounts only.
+
+| Field Name | Type | Required | Description |
+| :--- | :--- | :--- | :--- |
+| `restaurant` | `relation` | No | The `restaurants` record the settings belong to (empty = terminals without a restaurant). |
+| `settings` | `json` | No | `{ kitchenFlow, tables: [{ id, name, zone }] }` |
+| `printing` | `json` | No | Printer profiles, auto-print switches and the receipt header (`business`, logo as a data URL). `activeProfileId` / `kitchenProfileId` are only a default: each terminal keeps its own choice. |
+
+The PocketBase address, the auth collection, the chosen restaurant and the sound switch are never synced; they stay in the terminal's localStorage.
+
+---
+
 ## 3. Querying by restaurant
 
 The POS portal filters categories with PocketBase filter expressions on the `restaurant` relation field.
