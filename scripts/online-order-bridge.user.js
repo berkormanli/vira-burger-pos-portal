@@ -1,9 +1,10 @@
 // ==UserScript==
 // @name         Vira POS – Online sipariş köprüsü
 // @namespace    vira-burger-pos
-// @version      1.0.0
+// @version      1.0.2
 // @description  Paket servis platformunun satıcı panelinde "Etiketi Yazdır"a basılınca siparişi Vira POS'a adisyon olarak aktarır.
 // @match        https://PLATFORM-SATICI-PANELI.example/*
+// @match        http://localhost:5180/*
 // @match        http://localhost:5173/*
 // @match        https://POS-ADRESI.example/*
 // @grant        GM_getValue
@@ -19,6 +20,7 @@
  *    - ilk satır: platformun satıcı paneli adresi (siparişin açıldığı sayfa),
  *    - diğerleri: Vira POS'un açıldığı adres(ler).
  *    Aynı adresleri aşağıdaki CONFIG.POS_ORIGINS listesine de yazın.
+ *    localhost:5180 yereldeki Trendyol mock'u (`pnpm mock:trendyol`).
  * 3. Satıcı paneli ve Vira POS AYNI tarayıcıda açık olmalı. Siparişler
  *    Tampermonkey'in kendi deposunda sıraya alınır; POS sekmesi kapalıysa
  *    açıldığında aktarılır.
@@ -229,7 +231,10 @@
     }
 
     window.addEventListener("message", (event) => {
-      if (event.source !== window || event.origin !== location.origin) return;
+      // Tampermonkey runs this script in its own world: `window` here is not
+      // the page's window, so `event.source !== window` would drop every
+      // message from the POS. The origin check is what matters.
+      if (event.origin !== location.origin) return;
       const data = event.data;
       if (data?.type === "vira-pos:ready") {
         ready = true;

@@ -63,6 +63,8 @@
    * this window once the POS has said it is ready.
    */
   let bridgeReady = false;
+  /** Queue entries already handled: the bridge may resend one before our ack reaches it. */
+  const handledEntries = new Set();
 
   function announceReady() {
     window.postMessage({ type: "vira-pos:ready" }, window.location.origin);
@@ -81,8 +83,10 @@
 
     const ack = [];
     for (const entry of data.orders) {
-      const result = importExternalOrder(entry?.order, { fallbackId: String(entry?.id || "") });
       ack.push(entry?.id);
+      if (entry?.id && handledEntries.has(entry.id)) continue;
+      if (entry?.id) handledEntries.add(entry.id);
+      const result = importExternalOrder(entry?.order, { fallbackId: String(entry?.id || "") });
       const no = entry?.order?.orderNo ? ` #${entry.order.orderNo}` : "";
       const label = `${entry?.order?.platform || "Online"} siparişi${no}`;
       if (result.status === "imported") {
