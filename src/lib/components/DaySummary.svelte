@@ -12,7 +12,13 @@
     <div class="stat ink">
       <div class="k"><TrendingUp size={14} /> Bugünkü ciro</div>
       <div class="v">{formatCurrency(stats.revenue)}</div>
-      <div class="k">Sadece ödenen kalemler</div>
+      <div class="k">
+        {#if stats.commission > 0}
+          Net {formatCurrency(stats.netRevenue)} (komisyon −{formatCurrency(stats.commission)})
+        {:else}
+          Sadece ödenen kalemler
+        {/if}
+      </div>
     </div>
 
     <div class="stat">

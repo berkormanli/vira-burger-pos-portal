@@ -46,6 +46,7 @@ This collection stores the individual products within the menu categories.
 | `category` | `relation` | Yes | A relation field pointing to a record in the `menu_categories` collection. Used to group the items. |
 | `name` | `text` | Yes | The display name of the product (e.g., "Classic Burger") |
 | `price` | `number` | No | The numeric price of the product (minimum: 0; `required: false` allows `0` since PocketBase treats `required: true` on `number` as non-zero) |
+| `order` | `number` | No | Sort position within the category (managed from the Menü screen). |
 | `ingredients` | `json` | No | A JSON array of strings representing the ingredients (e.g., `["Brioche ekmek", "Et köfte"]`) |
 | `image` | `file` | No | A single primary image for the product. Used in the QR menu. Auto-generates 100x100 and 300x300 thumbnails. |
 | `qr_hidden` | `bool` | No | When `true`, the item is sold at the POS but must **not** be shown in the customer QR menu (extras, option products such as "Ekstra sos"). Missing/`false` means visible. |
@@ -60,10 +61,73 @@ Restaurant-wide settings of the POS terminals, one record per restaurant (unique
 | Field Name | Type | Required | Description |
 | :--- | :--- | :--- | :--- |
 | `restaurant` | `relation` | No | The `restaurants` record the settings belong to (empty = terminals without a restaurant). |
-| `settings` | `json` | No | `{ kitchenFlow, tables: [{ id, name, zone }] }` |
+| `settings` | `json` | No | `{ kitchenFlow, trendyolCommission, tables: [{ id, name, zone }] }` |
 | `printing` | `json` | No | Printer profiles, auto-print switches and the receipt header (`business`, logo as a data URL). `activeProfileId` / `kitchenProfileId` are only a default: each terminal keeps its own choice. |
 
 The PocketBase address, the auth collection, the chosen restaurant and the sound switch are never synced; they stay in the terminal's localStorage.
+
+---
+
+## 2c. `online_orders` Collection (Chrome extension backup & menu mapping)
+Stores every delivery-platform order captured by the Chrome extension (`chrome-extension/`), including full item names, descriptions, options/modifiers, notes, raw page text, and POS import status so orders are never lost even when platform menu items differ from POS items.
+
+- **name:** `online_orders`
+- **type:** `base`
+- **unique index:** `idx_online_orders_external_id` on `external_id`
+- **rules:** `listRule`, `viewRule`, `createRule`, `updateRule` = `@request.auth.id != ""`; `deleteRule` = `null` (superusers only)
+
+| Field Name | Type | Required | Description |
+| :--- | :--- | :--- | :--- |
+| `restaurant` | `relation` | No | Optional pointer to a `restaurants` record. |
+| `platform` | `text` | Yes | Delivery platform label (e.g., `"Trendyol"`). |
+| `order_no` | `text` | No | Platform order number if detected on the page or URL. |
+| `external_id` | `text` | Yes | Unique idempotency key for the captured order (e.g., `Trendyol-1188424617` or queue ID when no order number is found). |
+| `customer` | `text` | No | Customer name, if extracted. |
+| `note` | `text` | No | Customer/order note text. |
+| `info` | `text` | No | Order header/info summary text. |
+| `total` | `number` | No | Order total paid by the customer (`required: false` allows `0`). |
+| `discount` | `number` | No | Seller-funded discount amount (`required: false` allows `0`). |
+| `items` | `json` | No | Array of parsed items: `{ name, desc, options: [{ text, name, price }], quantity, total, rawText }`. |
+| `raw_text` | `text` | No | Raw text snapshot of the order details container (up to 50,000 chars) for debugging or unparsed orders. |
+| `raw_payload` | `json` | No | Full raw order object sent by the content script (including `summaryLines`, `trigger`, `parseFailed`). |
+| `source_url` | `text` | No | URL of the vendor portal page where the order was captured. |
+| `placed_at` | `text` | No | ISO timestamp of capture. |
+| `pos_status` | `select` | No | `pending`, `imported`, `unmatched`, `duplicate`, `invalid`, or `parse_failed`. |
+| `pos_ticket_id` | `text` | No | Resulting POS ticket ID (e.g., `ON-1188424617`). |
+| `unmatched_items` | `json` | No | Array of platform item names that could not be matched to a POS menu item (used for menu mapping). |
+| `mismatch` | `json` | No | `{ linesTotal, discount, total }` when parsed line totals minus discount do not match the order total. |
+
+---
+
+## 2d. `tickets` Collection (POS adisyonları)
+Stores open and closed POS tickets per restaurant so multiple terminals stay in sync via realtime and historical sales survive browser resets.
+
+- **name:** `tickets`
+- **type:** `base`
+- **indexes:**
+  - `idx_tickets_restaurant_ticket_id` (unique on `restaurant, ticket_id`)
+  - `idx_tickets_restaurant_status` (on `restaurant, status`)
+  - `idx_tickets_restaurant_opened_at` (on `restaurant, opened_at`)
+- **rules:** `listRule`, `viewRule`, `createRule`, `updateRule`, `deleteRule` = `@request.auth.id != ""`
+
+| Field Name | Type | Required | Description |
+| :--- | :--- | :--- | :--- |
+| `restaurant` | `relation` | No | Optional pointer to a `restaurants` record. |
+| `ticket_id` | `text` | Yes | POS ticket ID (e.g., `A-123456` or `ON-1188424617`). |
+| `table_id` | `text` | No | Table ID (or `"online"` for platform orders). |
+| `table_name` | `text` | No | Table display name. |
+| `guest_name` | `text` | No | Customer name, if entered. |
+| `note` | `text` | No | Ticket note. |
+| `status` | `select` | Yes | `open` or `closed`. |
+| `kitchen_status` | `select` | No | `pending`, `preparing`, `ready`, or `completed`. |
+| `payment_method` | `select` | No | `cash`, `card`, or `online`. |
+| `platform` | `text` | No | Delivery platform label for online orders (e.g., `"Trendyol"`). |
+| `commission_rate` | `number` | No | Snapshot of the platform commission percentage (`0–100`; `required: false` allows `0`). |
+| `total` | `number` | No | Ticket total (`required: false` allows `0`). |
+| `items` | `json` | No | Array of ticket line objects (including `sentQuantity`, `status`, `paidAt`, `paidReceiptId`, `usage`). |
+| `opened_at` | `text` | No | ISO timestamp when opened. |
+| `closed_at` | `text` | No | ISO timestamp when closed. |
+| `client_updated_at` | `text` | No | ISO timestamp used for conflict resolution during sync. |
 
 ---
 

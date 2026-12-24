@@ -1,5 +1,6 @@
 import { pb, syncPocketBaseUrl } from "./pocketbase.js";
 import { menu } from "./menu.svelte.js";
+import { settings, onlineCommissionRate } from "./settings.svelte.js";
 import { isSameDay } from "./format.js";
 
 /**
@@ -399,16 +400,20 @@ export function expenseReport(tickets, range = "today", now = new Date()) {
   const materials = new Map();
   const products = new Map();
   let revenue = 0;
+  let onlineRevenue = 0;
+  let commission = 0;
   let cost = 0;
   let uncostedRevenue = 0;
   let costedRevenue = 0;
 
   for (const ticket of tickets) {
+    let ticketPaidRevenue = 0;
     for (const line of ticket.items) {
       if (line.status !== "paid") continue;
       if (!inRange(line.paidAt || ticket.closedAt || ticket.createdAt, range, now)) continue;
 
       const lineRevenue = line.price * line.quantity;
+      ticketPaidRevenue += lineRevenue;
       // Discount lines (online platform orders) lower revenue; they have no recipe.
       if (line.price < 0) {
         revenue += lineRevenue;
@@ -452,12 +457,20 @@ export function expenseReport(tickets, range = "today", now = new Date()) {
         materials.set(key, material);
       }
     }
+
+    const rate = onlineCommissionRate(ticket, settings.trendyolCommission);
+    if (rate > 0 && ticketPaidRevenue > 0) {
+      onlineRevenue += ticketPaidRevenue;
+      commission += ticketPaidRevenue * (rate / 100);
+    }
   }
 
   return {
     revenue,
+    onlineRevenue,
+    commission,
     cost,
-    profit: revenue - cost,
+    profit: revenue - cost - commission,
     // Summed per line: discount lines lower `revenue` but belong to no product.
     costedRevenue,
     uncostedRevenue,

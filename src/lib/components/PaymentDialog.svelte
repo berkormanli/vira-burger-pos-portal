@@ -1,9 +1,11 @@
 <script>
-  import { X, Banknote, CreditCard, CircleAlert } from "lucide-svelte";
+  import { X, Banknote, CreditCard, CircleAlert, Minus, Plus } from "lucide-svelte";
   import {
     pos,
     closePayment,
     setPaymentMethod,
+    setPaymentQuantity,
+    setAllPaymentQuantities,
     settlePayment,
   } from "../pos.svelte.js";
   import { formatCurrency } from "../format.js";
@@ -11,7 +13,6 @@
   import { printReceipt } from "../printing/actions.js";
 
   let dialogEl = $state();
-  let selected = $state([]);
 
   $effect(() => {
     if (!dialogEl) return;
@@ -23,33 +24,20 @@
     }
   });
 
-  $effect(() => {
-    if (pos.payment) {
-      selected = [...pos.payment.lineIds];
-    }
-  });
-
   let openLines = $derived(pos.order.lines.filter((line) => line.status === "open"));
-  let selectedLines = $derived(
-    openLines.filter((line) => selected.includes(line.lineId)),
+
+  function qtyOf(line) {
+    const raw = Number(pos.payment?.quantities?.[line.lineId] ?? 0);
+    if (!Number.isFinite(raw)) return 0;
+    return Math.min(line.quantity, Math.max(0, Math.floor(raw)));
+  }
+
+  let selectedCount = $derived(
+    openLines.reduce((sum, line) => sum + qtyOf(line), 0),
   );
   let selectedTotal = $derived(
-    selectedLines.reduce((sum, line) => sum + line.price * line.quantity, 0),
+    openLines.reduce((sum, line) => sum + line.price * qtyOf(line), 0),
   );
-
-  function toggle(lineId) {
-    selected = selected.includes(lineId)
-      ? selected.filter((entry) => entry !== lineId)
-      : [...selected, lineId];
-    if (pos.payment) {
-      pos.payment.lineIds = selected;
-    }
-  }
-
-  function selectAll() {
-    selected = openLines.map((line) => line.lineId);
-    if (pos.payment) pos.payment.lineIds = selected;
-  }
 
   function dismiss() {
     dialogEl?.close();
@@ -105,42 +93,46 @@
   <div class="sheet-body">
     <div class="pay-head">
       <span class="label">Ödenecek kalemler</span>
-      <button class="btn sm ghost" onclick={selectAll}>Tümünü seç</button>
+      <div class="pay-quick">
+        <button class="btn sm ghost" onclick={() => setAllPaymentQuantities(true)}>Tümü</button>
+        <button class="btn sm ghost" onclick={() => setAllPaymentQuantities(false)}>Sıfırla</button>
+      </div>
     </div>
 
     {#if openLines.length}
       <ul class="pay-list">
         {#each openLines as line (line.lineId)}
-          <li>
-            <label class="check">
-              <input
-                type="checkbox"
-                checked={selected.includes(line.lineId)}
-                onchange={() => toggle(line.lineId)}
-              />
-              <span class="box">
-                {#if selected.includes(line.lineId)}
-                  <svg
-                    viewBox="0 0 24 24"
-                    fill="none"
-                    stroke="#fff"
-                    stroke-width="3"
-                    stroke-linecap="round"
-                    stroke-linejoin="round"
-                    width="12"
-                    height="12"
-                  >
-                    <path d="M20 6 9 17l-5-5" />
-                  </svg>
-                {/if}
+          {@const qty = qtyOf(line)}
+          <li class="pay-row" class:inactive={qty === 0}>
+            <div class="pay-item">
+              <strong class="pay-name">{line.name}</strong>
+              <span class="pay-unit muted">
+                {qty}/{line.quantity} adet · {formatCurrency(line.price)}
               </span>
-              <span class="pay-name">
-                {line.quantity}x {line.name}
-              </span>
-              <span class="pay-amount nowrap">
-                {formatCurrency(line.price * line.quantity)}
-              </span>
-            </label>
+            </div>
+            <div class="stepper pay-stepper">
+              <button
+                type="button"
+                onclick={() => setPaymentQuantity(line.lineId, qty - 1)}
+                disabled={qty <= 0}
+                aria-label="{line.name} adedini azalt"
+              >
+                <Minus />
+              </button>
+              <b>{qty}</b>
+              <button
+                type="button"
+                class="add"
+                onclick={() => setPaymentQuantity(line.lineId, qty + 1)}
+                disabled={qty >= line.quantity}
+                aria-label="{line.name} adedini artır"
+              >
+                <Plus />
+              </button>
+            </div>
+            <span class="pay-amount nowrap">
+              {formatCurrency(line.price * qty)}
+            </span>
           </li>
         {/each}
       </ul>
@@ -224,7 +216,7 @@
       <button
         class="pill primary"
         onclick={confirm}
-        disabled={!selected.length ||
+        disabled={selectedCount === 0 ||
           (pos.payment?.method === "cash" && tendered > 0 && change < 0)}
       >
         {printing.autoPrintReceipt ? "Öde ve Fiş Yazdır" : "Ödemeyi Tamamla"}
@@ -263,6 +255,11 @@
     gap: var(--space-2);
   }
 
+  .pay-quick {
+    display: flex;
+    gap: var(--space-1);
+  }
+
   .pay-list {
     list-style: none;
     margin: 0;
@@ -275,19 +272,45 @@
   }
 
   .pay-list li + li { border-top: 1px solid var(--border); }
-  .pay-list .check { width: 100%; padding: var(--space-3) var(--space-4); }
-  .pay-list .check:hover { background: var(--muted); }
+
+  .pay-row {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto minmax(80px, auto);
+    align-items: center;
+    gap: var(--space-3);
+    padding: var(--space-3) var(--space-4);
+    transition: background var(--motion-fast) var(--ease-out), opacity var(--motion-fast) var(--ease-out);
+  }
+
+  .pay-row:hover { background: var(--muted); }
+  .pay-row.inactive { opacity: 0.52; }
+
+  .pay-item {
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+    min-width: 0;
+  }
 
   .pay-name {
-    flex: 1 1 auto;
-    min-width: 0;
     font-size: var(--text-sm);
+    font-weight: var(--weight-semibold);
+    overflow: hidden;
+    text-overflow: ellipsis;
   }
+
+  .pay-unit {
+    font-size: var(--text-xs);
+    font-variant-numeric: tabular-nums;
+  }
+
+  .pay-stepper { flex: none; }
 
   .pay-amount {
     font-size: var(--text-sm);
-    font-weight: var(--weight-semibold);
+    font-weight: var(--weight-bold);
     font-variant-numeric: tabular-nums;
+    text-align: right;
   }
 
   .empty-note {

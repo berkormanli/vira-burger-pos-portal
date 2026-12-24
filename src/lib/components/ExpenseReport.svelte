@@ -1,6 +1,8 @@
 <script>
-  import { TrendingUp, Package, Wallet, CircleAlert, ChartColumn } from "lucide-svelte";
+  import { TrendingUp, Package, Wallet, CircleAlert, ChartColumn, Percent } from "lucide-svelte";
   import { pos } from "../pos.svelte.js";
+  import { settings } from "../settings.svelte.js";
+  import { ticketsSync } from "../tickets-sync.svelte.js";
   import {
     expenseReport,
     formatQuantity,
@@ -14,6 +16,7 @@
 
   let report = $derived(expenseReport(pos.tickets, range));
   let uncosted = $derived(report.products.filter((product) => !product.costed));
+  let showCommission = $derived(report.commission > 0 || settings.trendyolCommission > 0);
 
   function percent(part, whole) {
     if (!whole) return "—";
@@ -34,10 +37,14 @@
         </button>
       {/each}
     </div>
-    <p class="help">Bu terminalde ödenen adisyonlardan hesaplanır.</p>
+    <p class="help">
+      {ticketsSync.status === "synced"
+        ? "PocketBase'deki ödenen adisyonlardan hesaplanır."
+        : "Bu terminalde ödenen adisyonlardan hesaplanır."}
+    </p>
   </div>
 
-  <div class="stat-grid">
+  <div class="stat-grid" class:four={showCommission}>
     <div class="stat">
       <div class="k"><TrendingUp size={14} /> Ciro</div>
       <div class="v">{formatCurrency(report.revenue)}</div>
@@ -48,10 +55,19 @@
       <div class="v">{formatCurrency(report.cost)}</div>
       <div class="k">Reçeteli ürün cirosuna oranı {percent(report.cost, report.costedRevenue)}</div>
     </div>
+    {#if showCommission}
+      <div class="stat">
+        <div class="k"><Percent size={14} /> Trendyol komisyonu</div>
+        <div class="v">{formatCurrency(report.commission)}</div>
+        <div class="k">Online ciro {formatCurrency(report.onlineRevenue)} (%{settings.trendyolCommission})</div>
+      </div>
+    {/if}
     <div class="stat">
       <div class="k"><Wallet size={14} /> Brüt kâr</div>
       <div class="v">{formatCurrency(report.profit)}</div>
-      <div class="k">Ciro − malzeme gideri</div>
+      <div class="k">
+        {report.commission > 0 ? "Ciro − malzeme − komisyon" : "Ciro − malzeme gideri"}
+      </div>
     </div>
   </div>
 
@@ -164,6 +180,10 @@
     gap: var(--space-3);
   }
 
+  .stat-grid.four {
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+  }
+
   .stat .k { display: flex; align-items: center; gap: 6px; }
 
   .warning {
@@ -209,7 +229,11 @@
 
   th.num, td.num { text-align: right; }
 
+  @media (max-width: 1023px) {
+    .stat-grid.four { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  }
+
   @media (max-width: 767px) {
-    .stat-grid { grid-template-columns: minmax(0, 1fr); }
+    .stat-grid, .stat-grid.four { grid-template-columns: minmax(0, 1fr); }
   }
 </style>

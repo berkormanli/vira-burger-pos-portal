@@ -23,10 +23,17 @@
   let { onEditMaterials } = $props();
 
   let selectedId = $state("");
+  let editorEl = $state();
+  let rowSeq = 0;
   let draft = $state([]);
   let batch = $state(emptyBatch());
   let saved = $state(snapshot([], emptyBatch()));
   let busy = $state(false);
+
+  function nextRowKey() {
+    rowSeq += 1;
+    return `row-${rowSeq}`;
+  }
 
   let ready = $derived(inventory.status === "ready");
   let selected = $derived(menu.items.find((item) => item.id === selectedId) || null);
@@ -128,8 +135,12 @@
     const recipe = recipeFor(item.id);
     const components = recipe?.components || [];
     draft = components.length
-      ? components.map((component) => ({ source: sourceOf(component), quantity: component.quantity }))
-      : [{ source: "", quantity: "" }];
+      ? components.map((component) => ({
+          key: nextRowKey(),
+          source: sourceOf(component),
+          quantity: component.quantity,
+        }))
+      : [{ key: nextRowKey(), source: "", quantity: "" }];
     batch = recipe?.yield_quantity
       ? {
           enabled: true,
@@ -142,21 +153,41 @@
     saved = snapshot(draft, batch);
   }
 
+  function scrollToEditor() {
+    if (typeof window === "undefined") return;
+    requestAnimationFrame(() => {
+      if (window.matchMedia("(max-width: 1023px)").matches) {
+        editorEl?.scrollIntoView({ behavior: "smooth", block: "start" });
+        return;
+      }
+      const scroller = editorEl?.closest(".shell-canvas");
+      if (scroller) {
+        scroller.scrollTo({ top: 0, behavior: "smooth" });
+      } else {
+        window.scrollTo({ top: 0, behavior: "smooth" });
+      }
+    });
+  }
+
   function select(item) {
-    if (item.id === selectedId) return;
+    if (item.id === selectedId) {
+      scrollToEditor();
+      return;
+    }
     if (dirty && !confirm("Kaydedilmemiş reçete değişiklikleri kaybolacak. Devam edilsin mi?")) {
       return;
     }
     selectedId = item.id;
     load(item);
+    scrollToEditor();
   }
 
   function addRow() {
-    draft = [...draft, { source: "", quantity: "" }];
+    draft = [{ key: nextRowKey(), source: "", quantity: "" }, ...draft];
   }
 
-  function removeRow(index) {
-    draft = draft.filter((_, position) => position !== index);
+  function removeRow(key) {
+    draft = draft.filter((row) => row.key !== key);
   }
 
   function toggleAsMaterial(event) {
@@ -238,7 +269,7 @@
     {/if}
   </section>
 
-  <section class="card editor">
+  <section class="card editor" bind:this={editorEl}>
     {#if !selected}
       <div class="empty">
         <span class="mark"><BookOpen size={22} /></span>
@@ -250,8 +281,16 @@
       </div>
     {:else}
       <header class="editor-head">
-        <h2 class="panel-title">{selected.name}</h2>
-        <span class="muted nowrap">Satış fiyatı {formatCurrency(price)}</span>
+        <div>
+          <h2 class="panel-title">{selected.name}</h2>
+          <span class="muted nowrap">Satış fiyatı {formatCurrency(price)}</span>
+        </div>
+        {#if hasSources}
+          <button class="pill primary sm" onclick={handleSave} disabled={busy || !dirty}>
+            <Save size={15} />
+            Reçeteyi kaydet
+          </button>
+        {/if}
       </header>
       {#if selected.ingredients?.length}
         <p class="help">Menüde yazan: {selected.ingredients.join(", ")}</p>
@@ -335,8 +374,16 @@
           {/if}
         </fieldset>
 
+        <div class="editor-tools top-tools">
+          <button class="pill soft sm" onclick={addRow}>
+            <Plus size={14} />
+            Malzeme ekle
+          </button>
+          <button class="btn sm ghost" onclick={onEditMaterials}>Malzeme listesini düzenle</button>
+        </div>
+
         <div class="components">
-          {#each draft as row, index (index)}
+          {#each draft as row (row.key)}
             <div class="component">
               <SearchSelect
                 bind:value={row.source}
@@ -362,21 +409,13 @@
               </span>
               <button
                 class="btn icon ghost"
-                onclick={() => removeRow(index)}
+                onclick={() => removeRow(row.key)}
                 aria-label="Satırı kaldır"
               >
                 <Trash2 size={14} />
               </button>
             </div>
           {/each}
-        </div>
-
-        <div class="editor-tools">
-          <button class="btn sm outline" onclick={addRow}>
-            <Plus size={14} />
-            Malzeme ekle
-          </button>
-          <button class="btn sm ghost" onclick={onEditMaterials}>Malzeme listesini düzenle</button>
         </div>
 
         <dl class="totals" class:four={yieldQuantity > 0}>
@@ -476,9 +515,15 @@
 
   .editor-head {
     display: flex;
-    align-items: baseline;
+    align-items: center;
     justify-content: space-between;
     gap: var(--space-3);
+    flex-wrap: wrap;
+  }
+
+  .top-tools {
+    padding: var(--space-2) 0;
+    border-bottom: 1px solid var(--border);
   }
 
   .components {

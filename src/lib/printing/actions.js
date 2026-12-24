@@ -28,18 +28,28 @@ export function printBill(options = {}) {
 
 /**
  * Prints the kitchen slip of a ticket. By default only the lines added since
- * the last slip; they are marked as sent once the printer accepts the job.
+ * the last slip; when `fallbackToAll` is true and there are no new lines,
+ * prints all open lines as a reprint without changing sent counts.
  */
-export async function sendToKitchen(ticketId, { onlyNew = true, quiet = false } = {}) {
-  const data = kitchenData(ticketId, { onlyNew });
+export async function sendToKitchen(
+  ticketId,
+  { onlyNew = true, fallbackToAll = false, quiet = false } = {},
+) {
+  let data = kitchenData(ticketId, { onlyNew });
+  const printedDiff = Boolean(data && onlyNew);
+  if (!data && onlyNew && fallbackToAll) {
+    data = kitchenData(ticketId, { onlyNew: false });
+  }
   if (!data) {
-    if (!quiet) pushToast("Mutfağa gönderilecek yeni ürün yok.", "info");
+    if (!quiet) pushToast("Mutfağa gönderilecek ürün yok.", "info");
     return { ok: false };
   }
   const result = await printDocument("kitchen", data);
-  if (result.ok) markKitchenSent(ticketId);
+  if (result.ok && printedDiff) markKitchenSent(ticketId);
   pushToast(
-    result.ok ? `Mutfak fişi yazdırıldı · ${data.table}` : result.message,
+    result.ok
+      ? `${data.reprint ? "Mutfak fişi tekrar yazdırıldı" : "Mutfak fişi yazdırıldı"} · ${data.table}`
+      : result.message,
     result.ok ? "success" : "error",
   );
   return result;

@@ -12,10 +12,12 @@
     LayoutGrid,
     Database,
     ChefHat,
+    Percent,
   } from "lucide-svelte";
   import {
     settings,
     saveSettings,
+    clampCommission,
     addTable,
     renameTable,
     removeTable,
@@ -26,6 +28,7 @@
   import { syncPocketBaseUrl } from "../pocketbase.js";
   import { menu } from "../menu.svelte.js";
   import { settingsSync } from "../settings-sync.svelte.js";
+  import { ticketsSync, syncImportedTickets } from "../tickets-sync.svelte.js";
 
   let { open = false, onClose, onReloadMenu } = $props();
 
@@ -39,6 +42,7 @@
       authCollection = settings.authCollection;
       soundEnabled = settings.soundEnabled;
       kitchenFlow = settings.kitchenFlow;
+      trendyolCommission = settings.trendyolCommission;
       error = "";
       dialogEl.showModal();
     }
@@ -51,6 +55,7 @@
   let authCollection = $state(settings.authCollection);
   let soundEnabled = $state(settings.soundEnabled);
   let kitchenFlow = $state(settings.kitchenFlow);
+  let trendyolCommission = $state(settings.trendyolCommission);
   let tableName = $state("");
   let tableZone = $state("Salon");
   let error = $state("");
@@ -75,6 +80,7 @@
   function applyTerminal() {
     settings.soundEnabled = soundEnabled;
     settings.kitchenFlow = kitchenFlow;
+    settings.trendyolCommission = clampCommission(trendyolCommission);
     saveSettings();
     pushToast("Terminal ayarları kaydedildi.", "success");
   }
@@ -98,6 +104,7 @@
         authCollection: settings.authCollection,
         soundEnabled: settings.soundEnabled,
         kitchenFlow: settings.kitchenFlow,
+        trendyolCommission: settings.trendyolCommission,
         tables: settings.tables,
       },
       tickets: pos.tickets,
@@ -151,6 +158,9 @@
             zone: String(table.zone || "Salon"),
           }));
       }
+      if (parsed.settings?.trendyolCommission !== undefined) {
+        settings.trendyolCommission = clampCommission(parsed.settings.trendyolCommission);
+      }
       if (Array.isArray(parsed.printing?.profiles) && parsed.printing.profiles.length) {
         Object.assign(printing, {
           profiles: parsed.printing.profiles,
@@ -166,6 +176,7 @@
       }
       persistTickets();
       saveSettings();
+      await syncImportedTickets(pos.tickets);
       pushToast("Yedek geri yüklendi.", "success");
     } catch (err) {
       error = err?.message || "Yedek geri yüklenemedi.";
@@ -254,6 +265,17 @@
             Ortak ayarlar giriş yapıldıktan sonra PocketBase'den okunur.
           {/if}
         </p>
+        <p class="help sync-state" class:warn={ticketsSync.status === "error" || ticketsSync.status === "local"}>
+          {#if ticketsSync.status === "synced"}
+            Adisyonlar PocketBase'de saklanıyor ve diğer terminallerle canlı paylaşılıyor.
+          {:else if ticketsSync.status === "pulling"}
+            Adisyonlar PocketBase'den okunuyor…
+          {:else if ticketsSync.message}
+            {ticketsSync.message}
+          {:else}
+            Adisyonlar giriş yapıldıktan sonra PocketBase'e senkronize edilir.
+          {/if}
+        </p>
         <button class="pill soft sm" onclick={applyConnection}>
           <Save size={14} />
           Bağlantıyı kaydet
@@ -328,6 +350,26 @@
           Kapalıyken adisyon açılır, mutfak fişi basılır ve ödeme alınınca masa boşalır;
           arada "Hazırlanıyor / Hazır" adımı yoktur.
         </p>
+      </section>
+
+      <section class="settings-group">
+        <h3><Percent size={16} /> Online platform komisyonu</h3>
+        <div class="field">
+          <label for="set-trendyol-commission">Trendyol komisyon oranı (%)</label>
+          <input
+            id="set-trendyol-commission"
+            class="input"
+            type="number"
+            min="0"
+            max="100"
+            step="0.1"
+            bind:value={trendyolCommission}
+          />
+          <span class="help">
+            Online/Trendyol siparişlerinin raporlarda (Bugün ve Gider Raporu) net kârdan
+            düşülecek komisyon yüzdesi. Tüm terminallerle paylaşılır.
+          </span>
+        </div>
       </section>
 
       <section class="settings-group">

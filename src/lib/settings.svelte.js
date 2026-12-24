@@ -10,7 +10,24 @@ export const SETTINGS_STORAGE_KEY = "vira_pos_settings_v1";
 const STORAGE_KEY = SETTINGS_STORAGE_KEY;
 
 /** Settings shared by all terminals of a restaurant through PocketBase. */
-export const SHARED_SETTING_KEYS = ["kitchenFlow", "tables"];
+export const SHARED_SETTING_KEYS = ["kitchenFlow", "trendyolCommission", "tables"];
+
+/** Clamp a commission percentage to [0, 100]. */
+export function clampCommission(value) {
+  const numeric = Number(value);
+  if (!Number.isFinite(numeric)) return 0;
+  return Math.min(100, Math.max(0, Math.round(numeric * 100) / 100));
+}
+
+/** Effective commission rate (%) for a ticket (0 for non-online tickets). */
+export function onlineCommissionRate(ticket, fallbackRate = settings.trendyolCommission) {
+  if (!ticket) return 0;
+  const isOnline = ticket.paymentMethod === "online" || ticket.tableId === "online";
+  if (!isOnline) return 0;
+  const stored = Number(ticket.commissionRate);
+  if (Number.isFinite(stored) && stored > 0) return clampCommission(stored);
+  return clampCommission(fallbackRate);
+}
 
 /** Set by settings-sync.js: called after every local save. */
 let saveHook = null;
@@ -43,6 +60,7 @@ export const settings = $state({
    * and nothing in between.
    */
   kitchenFlow: false,
+  trendyolCommission: 0,
   tables: defaultTables(),
 });
 
@@ -81,6 +99,9 @@ export function applySharedSettings(parsed) {
   if (typeof parsed.kitchenFlow === "boolean") {
     settings.kitchenFlow = parsed.kitchenFlow;
   }
+  if (parsed.trendyolCommission !== undefined && parsed.trendyolCommission !== null && parsed.trendyolCommission !== "") {
+    settings.trendyolCommission = clampCommission(parsed.trendyolCommission);
+  }
   if (Array.isArray(parsed.tables) && parsed.tables.length) {
     const tables = parsed.tables
       .filter((table) => table && table.id && table.name)
@@ -97,6 +118,7 @@ export function applySharedSettings(parsed) {
 export function sharedSettingsSnapshot() {
   return {
     kitchenFlow: settings.kitchenFlow,
+    trendyolCommission: settings.trendyolCommission,
     tables: settings.tables.map(({ id, name, zone }) => ({ id, name, zone })),
   };
 }
@@ -117,6 +139,7 @@ export function saveSettings() {
         restaurantId: settings.restaurantId,
         soundEnabled: settings.soundEnabled,
         kitchenFlow: settings.kitchenFlow,
+        trendyolCommission: settings.trendyolCommission,
         tables: settings.tables,
       }),
     );

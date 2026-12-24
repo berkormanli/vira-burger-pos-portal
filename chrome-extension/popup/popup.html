@@ -1,0 +1,126 @@
+<!doctype html>
+<html lang="tr">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Vira POS Köprüsü</title>
+    <link rel="stylesheet" href="popup.css" />
+  </head>
+  <body>
+    <header class="header">
+      <div class="brand">
+        <img src="../icons/icon-48.png" alt="" class="logo" width="24" height="24" />
+        <div>
+          <h1>Vira POS Köprüsü</h1>
+          <p class="subtitle">Trendyol → PocketBase → POS</p>
+        </div>
+      </div>
+    </header>
+
+    <section class="actions-bar">
+      <button id="btn-sync" class="btn primary" type="button">Şimdi Senkronize Et</button>
+      <button id="btn-capture" class="btn secondary" type="button">Aktif Sekmeden Yakala</button>
+    </section>
+
+    <div id="feedback" class="feedback" hidden role="status"></div>
+
+    <section class="status-grid">
+      <div class="status-card">
+        <div class="status-head">
+          <span class="status-title">PocketBase</span>
+          <span id="pb-pill" class="pill neutral">Kontrol…</span>
+        </div>
+        <div id="pb-meta" class="status-meta">—</div>
+      </div>
+      <div class="status-card">
+        <div class="status-head">
+          <span class="status-title">Vira POS</span>
+          <span id="pos-pill" class="pill neutral">Kontrol…</span>
+        </div>
+        <div id="pos-meta" class="status-meta">—</div>
+      </div>
+    </section>
+
+    <section class="orders-section">
+      <div class="section-head">
+        <h2>Son Siparişler</h2>
+        <span id="orders-count" class="count-label">0</span>
+      </div>
+      <ul id="orders-list" class="orders-list"></ul>
+      <div id="orders-empty" class="empty-state" hidden>
+        Henüz yakalanmış sipariş yok. Trendyol'da <strong>Etiketi Yazdır</strong>'a basın veya
+        yukarıdan <strong>Aktif Sekmeden Yakala</strong>'yı deneyin.
+      </div>
+      <div class="orders-footer">
+        <button id="btn-export" class="btn ghost small" type="button">JSON İndir (Yedek)</button>
+        <button id="btn-clear" class="btn ghost small" type="button">Tamamlananları Temizle</button>
+      </div>
+    </section>
+
+    <details class="settings">
+      <summary>Ayarlar &amp; Bağlantı</summary>
+      <div class="settings-body">
+        <div class="field-group">
+          <label for="pos-origin-input">Özel POS Adresi</label>
+          <div class="inline-row">
+            <input
+              id="pos-origin-input"
+              type="url"
+              placeholder="https://pos.viraburger.com"
+              autocomplete="off"
+            />
+            <button id="btn-add-origin" class="btn secondary small" type="button">Ekle</button>
+          </div>
+          <button id="btn-use-current-tab" class="btn ghost small full" type="button">
+            Bu Sekmeyi POS Yap
+          </button>
+          <ul id="origins-list" class="origins-list"></ul>
+        </div>
+
+        <hr class="divider" />
+
+        <div class="field-group">
+          <label for="pb-url-input">PocketBase Adresi</label>
+          <input
+            id="pb-url-input"
+            type="url"
+            placeholder="https://pocketbase.pulsarsoftwares.com"
+            autocomplete="off"
+          />
+          <div class="two-col">
+            <div>
+              <label for="pb-collection-input">Auth Koleksiyonu</label>
+              <input id="pb-collection-input" type="text" placeholder="_superusers" autocomplete="off" />
+            </div>
+            <div>
+              <label for="platform-input">Platform Adı</label>
+              <input id="platform-input" type="text" placeholder="Trendyol" autocomplete="off" />
+            </div>
+          </div>
+          <button id="btn-save-settings" class="btn secondary small full" type="button">
+            Ayarları Kaydet
+          </button>
+        </div>
+
+        <hr class="divider" />
+
+        <div class="field-group">
+          <div class="status-head">
+            <label>Doğrudan PocketBase Girişi</label>
+            <button id="btn-pb-logout" class="btn ghost tiny" type="button" hidden>Çıkış</button>
+          </div>
+          <p class="hint">
+            POS açıkken oturum otomatik alınır; POS kapalıyken de yedeklemek için buradan giriş yapabilirsiniz.
+          </p>
+          <input id="pb-email-input" type="text" placeholder="E-posta / Kullanıcı adı" autocomplete="off" />
+          <input id="pb-password-input" type="password" placeholder="Şifre" autocomplete="off" />
+          <button id="btn-pb-login" class="btn primary small full" type="button">
+            PocketBase'e Giriş Yap
+          </button>
+        </div>
+      </div>
+    </details>
+
+    <script src="popup.js"></script>
+  </body>
+</html>

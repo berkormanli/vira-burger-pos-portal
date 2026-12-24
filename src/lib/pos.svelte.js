@@ -1,14 +1,33 @@
-import { settings } from "./settings.svelte.js";
+import { settings, clampCommission, onlineCommissionRate } from "./settings.svelte.js";
 import { isSameDay, minutesSince, uid } from "./format.js";
 import { sessionDisplayName } from "./session.svelte.js";
 import { recipeUsage } from "./inventory.svelte.js";
 import { menu } from "./menu.svelte.js";
 
+export { onlineCommissionRate as ticketCommissionRate };
+
 /**
  * The terminal's own state: open tickets, the working order in the order
- * panel, table status and the receipts taken today. Tickets live in this
- * browser only — the menu is the single thing that comes from PocketBase.
+ * panel, table status and the receipts taken today. Tickets are cached in
+ * localStorage and synced with PocketBase when the `tickets` collection is
+ * available (see tickets-sync.svelte.js).
  */
+
+let ticketHooks = { upsert: null, remove: null };
+
+export function onTicketSync({ upsert, remove } = {}) {
+  ticketHooks = { upsert: upsert || null, remove: remove || null };
+}
+
+function notifyTicketUpsert(ticket, options = {}) {
+  if (!ticket) return;
+  ticketHooks.upsert?.(ticket, options);
+}
+
+function notifyTicketRemove(ticketId) {
+  if (!ticketId) return;
+  ticketHooks.remove?.(ticketId);
+}
 
 const TICKET_STORAGE_KEY = "vira_pos_tickets_v1";
 const TABLE_STATE_STORAGE_KEY = "vira_pos_table_states_v1";
@@ -101,6 +120,11 @@ export function persistTickets() {
   }
 }
 
+/** Alias used by tickets-sync.svelte.js when applying remote PocketBase records. */
+export function cacheTicketsOnly() {
+  persistTickets();
+}
+
 export function sanitizeTicket(raw) {
   if (!raw || typeof raw !== "object") return null;
 
@@ -144,10 +168,19 @@ export function sanitizeTicket(raw) {
     updatedAt: raw.updatedAt || raw.createdAt || new Date().toISOString(),
     closedAt: raw.closedAt || null,
     status,
-    kitchenStatus: ["pending", "preparing", "ready"].includes(raw.kitchenStatus)
+    kitchenStatus: ["pending", "preparing", "ready", "completed"].includes(raw.kitchenStatus)
       ? raw.kitchenStatus
       : "pending",
     paymentMethod: PAYMENT_METHODS.includes(raw.paymentMethod) ? raw.paymentMethod : "cash",
+    platform: String(raw.platform || "").trim(),
+    commissionRate:
+      raw.commissionRate !== null &&
+      raw.commissionRate !== undefined &&
+      raw.commissionRate !== "" &&
+      Number.isFinite(Number(raw.commissionRate)) &&
+      Number(raw.commissionRate) > 0
+        ? clampCommission(raw.commissionRate)
+        : null,
     items,
   };
 }
@@ -191,6 +224,7 @@ export function deleteTicket(ticketId) {
     pos.order = emptyOrderFor(ticket.tableId, ticket.table);
   }
   persistTickets();
+  notifyTicketRemove(ticketId);
 }
 
 export function resetOrder() {
@@ -345,8 +379,10 @@ function syncOrderToTicket() {
       ticket.status = "closed";
       ticket.closedAt = now;
       ticket.updatedAt = now;
+      notifyTicketUpsert(ticket, { immediate: true });
     } else {
       pos.tickets = pos.tickets.filter((entry) => entry.id !== ticket.id);
+      notifyTicketRemove(ticket.id);
     }
     pos.order = emptyOrderFor(ticket.tableId, ticket.table);
     persistTickets();
@@ -362,6 +398,7 @@ function syncOrderToTicket() {
     ticket.kitchenStatus = "pending";
   }
   persistTickets();
+  notifyTicketUpsert(ticket);
 }
 
 /** Turns the working order into a kitchen ticket. */
@@ -405,6 +442,7 @@ export function commitOrder() {
     lines: stored.items,
   };
   persistTickets();
+  notifyTicketUpsert(stored, { immediate: true });
   playChime();
   return stored;
 }
@@ -419,8 +457,15 @@ export function openPayment(lineIds = null) {
     pushToast("Ödenecek açık kalem yok.", "warning");
     return null;
   }
+  const openLines = pos.order.lines.filter((line) => line.status === "open");
+  const quantities = Object.fromEntries(
+    openLines.map((line) => [
+      line.lineId,
+      !lineIds || lineIds.includes(line.lineId) ? line.quantity : 0,
+    ]),
+  );
   pos.payment = {
-    lineIds: payable.map((line) => line.lineId),
+    quantities,
     method: "cash",
     tendered: "",
   };
@@ -436,36 +481,101 @@ export function setPaymentMethod(method) {
   pos.payment.method = method;
 }
 
+export function setPaymentQuantity(lineId, quantity) {
+  if (!pos.payment) return;
+  const line = pos.order.lines.find(
+    (entry) => entry.lineId === lineId && entry.status === "open",
+  );
+  if (!line) return;
+  const clamped = Math.min(line.quantity, Math.max(0, Math.floor(Number(quantity) || 0)));
+  pos.payment.quantities = {
+    ...pos.payment.quantities,
+    [lineId]: clamped,
+  };
+}
+
+export function setAllPaymentQuantities(selectAll = true) {
+  if (!pos.payment) return;
+  const openLines = pos.order.lines.filter((entry) => entry.status === "open");
+  pos.payment.quantities = Object.fromEntries(
+    openLines.map((line) => [line.lineId, selectAll ? line.quantity : 0]),
+  );
+}
+
 /**
- * Takes the payment for the selected lines, produces a receipt and closes
- * the ticket when every line is settled.
+ * Takes the payment for the selected quantities (splitting a line when only
+ * part of its quantity is paid), produces a receipt and closes the ticket
+ * when every line is settled.
  */
 export function settlePayment({ preview = true } = {}) {
   if (!pos.payment) return null;
 
   const ticket = pos.tickets.find((entry) => entry.id === pos.order.ticketId);
-  const selected = (ticket ? ticket.items : pos.order.lines).filter(
-    (line) => line.status === "open" && pos.payment.lineIds.includes(line.lineId),
-  );
-  if (!selected.length) {
+  const itemsRef = ticket ? ticket.items : pos.order.lines;
+  const now = new Date().toISOString();
+  const receiptId = `F-${String(Date.now()).slice(-6)}`;
+  const method = pos.payment.method;
+  const quantities = pos.payment.quantities || {};
+
+  const receiptLines = [];
+  const newPaidLines = [];
+
+  for (const line of itemsRef) {
+    if (line.status !== "open") continue;
+    const payQty = Math.min(
+      line.quantity,
+      Math.max(0, Math.floor(Number(quantities[line.lineId]) || 0)),
+    );
+    if (payQty <= 0) continue;
+
+    if (payQty === line.quantity) {
+      line.status = "paid";
+      line.paidAt = now;
+      line.paidReceiptId = receiptId;
+      // Material cost at today's prices, so later price changes leave this
+      // sale's expense as it was.
+      line.usage = recipeUsage(line.productId, line.quantity);
+    } else {
+      const paidSent = Math.min(line.sentQuantity || 0, payQty);
+      line.quantity -= payQty;
+      line.sentQuantity = Math.max(0, (line.sentQuantity || 0) - paidSent);
+      newPaidLines.push({
+        lineId: uid("line"),
+        productId: line.productId,
+        name: line.name,
+        price: line.price,
+        quantity: payQty,
+        sentQuantity: paidSent,
+        ingredients: [...line.ingredients],
+        removedIngredients: [...line.removedIngredients],
+        note: line.note,
+        status: "paid",
+        paidAt: now,
+        paidReceiptId: receiptId,
+        usage: recipeUsage(line.productId, payQty),
+      });
+    }
+
+    receiptLines.push({
+      name: line.name,
+      quantity: payQty,
+      price: line.price,
+      removedIngredients: [...line.removedIngredients],
+      note: line.note,
+    });
+  }
+
+  if (!receiptLines.length) {
     closePayment();
     return null;
   }
 
-  const now = new Date().toISOString();
-  const receiptId = `F-${String(Date.now()).slice(-6)}`;
-  const total = calculateTotal(selected);
-  const method = pos.payment.method;
-  const tendered = method === "cash" ? Number(pos.payment.tendered) || 0 : 0;
-
-  for (const line of selected) {
-    line.status = "paid";
-    line.paidAt = now;
-    line.paidReceiptId = receiptId;
-    // Material cost at today's prices, so later price changes leave this
-    // sale's expense as it was.
-    line.usage = recipeUsage(line.productId, line.quantity);
+  if (newPaidLines.length) {
+    itemsRef.push(...newPaidLines);
   }
+
+  const total = calculateTotal(receiptLines);
+  const tendered = method === "cash" ? Number(pos.payment.tendered) || 0 : 0;
 
   const receipt = {
     id: receiptId,
@@ -479,13 +589,7 @@ export function settlePayment({ preview = true } = {}) {
     tendered: tendered >= total ? tendered : 0,
     change: tendered >= total ? tendered - total : 0,
     cashier: sessionDisplayName(),
-    lines: selected.map((line) => ({
-      name: line.name,
-      quantity: line.quantity,
-      price: line.price,
-      removedIngredients: [...line.removedIngredients],
-      note: line.note,
-    })),
+    lines: receiptLines,
   };
 
   pos.lastReceipt = receipt;
@@ -505,6 +609,7 @@ export function settlePayment({ preview = true } = {}) {
       pos.order.lines = ticket.items;
     }
     persistTickets();
+    notifyTicketUpsert(ticket, { immediate: true });
   }
 
   return receipt;
@@ -618,6 +723,7 @@ export function kitchenData(ticketId, { onlyNew = true } = {}) {
     createdAt: new Date().toISOString(),
     cashier: sessionDisplayName(),
     addition: onlyNew && hadSent,
+    reprint: !onlyNew && hadSent,
     lines,
   };
 }
@@ -628,7 +734,9 @@ export function markKitchenSent(ticketId) {
   for (const line of ticket.items) {
     if (line.status === "open") line.sentQuantity = line.quantity;
   }
+  ticket.updatedAt = new Date().toISOString();
   persistTickets();
+  notifyTicketUpsert(ticket);
 }
 
 /* ── Ticket status ────────────────────────────────────────────────────── */
@@ -680,6 +788,7 @@ export function advanceKitchen(ticketId) {
   ticket.kitchenStatus = KITCHEN_FLOW[Math.min(index + 1, KITCHEN_FLOW.length - 1)];
   ticket.updatedAt = new Date().toISOString();
   persistTickets();
+  notifyTicketUpsert(ticket);
 }
 
 export function openTickets() {
@@ -733,19 +842,29 @@ export function dayStats(reference = new Date()) {
   );
 
   let revenue = 0;
+  let onlineRevenue = 0;
+  let commission = 0;
   const soldItems = new Map();
 
   for (const ticket of dayTickets) {
+    let ticketPaidRevenue = 0;
     for (const line of ticket.items) {
       if (line.status !== "paid") continue;
-      revenue += line.price * line.quantity;
+      const lineTotal = line.price * line.quantity;
+      revenue += lineTotal;
+      ticketPaidRevenue += lineTotal;
       // Discount lines lower the revenue but are not products sold.
       if (line.price < 0) continue;
       const key = line.name;
       const entry = soldItems.get(key) || { name: key, quantity: 0, total: 0 };
       entry.quantity += line.quantity;
-      entry.total += line.price * line.quantity;
+      entry.total += lineTotal;
       soldItems.set(key, entry);
+    }
+    const rate = onlineCommissionRate(ticket, settings.trendyolCommission);
+    if (rate > 0 && ticketPaidRevenue > 0) {
+      onlineRevenue += ticketPaidRevenue;
+      commission += ticketPaidRevenue * (rate / 100);
     }
   }
 
@@ -754,6 +873,9 @@ export function dayStats(reference = new Date()) {
   return {
     orderCount: closedCount,
     revenue,
+    onlineRevenue,
+    commission,
+    netRevenue: revenue - commission,
     average: closedCount ? revenue / closedCount : 0,
     openCount: dayTickets.filter((ticket) => ticket.status === "open").length,
     /** Every product paid today, best sellers first. */
@@ -808,11 +930,23 @@ function matchMenuItem(name) {
 export function importExternalOrder(order, { fallbackId = "" } = {}) {
   const items = Array.isArray(order?.items)
     ? order.items
-        .map((item) => ({
-          name: String(item?.name || "").trim(),
-          quantity: Math.max(1, Math.round(Number(item?.quantity) || 1)),
-          total: Number(item?.total) || 0,
-        }))
+        .map((item) => {
+          const options = Array.isArray(item?.options)
+            ? item.options
+                .map((opt) =>
+                  typeof opt === "string"
+                    ? opt.trim()
+                    : String(opt?.text || opt?.name || "").trim(),
+                )
+                .filter(Boolean)
+            : [];
+          return {
+            name: String(item?.name || "").trim(),
+            quantity: Math.max(1, Math.round(Number(item?.quantity) || 1)),
+            total: Number(item?.total) || 0,
+            options,
+          };
+        })
         .filter((item) => item.name)
     : [];
   if (!items.length) return { status: "invalid" };
@@ -843,7 +977,7 @@ export function importExternalOrder(order, { fallbackId = "" } = {}) {
       sentQuantity: item.quantity,
       ingredients: [],
       removedIngredients: [],
-      note: "",
+      note: item.options.join(", "),
       status: "paid",
       paidAt: now,
       paidReceiptId: receiptId,
@@ -894,11 +1028,15 @@ export function importExternalOrder(order, { fallbackId = "" } = {}) {
     status: "closed",
     kitchenStatus: "completed",
     paymentMethod: "online",
+    platform,
+    commissionRate:
+      settings.trendyolCommission > 0 ? clampCommission(settings.trendyolCommission) : null,
     items: lines,
   };
 
   pos.tickets = [...pos.tickets, ticket];
   persistTickets();
+  notifyTicketUpsert(ticket, { immediate: true });
   return { status: "imported", ticket, unmatched, mismatch };
 }
 

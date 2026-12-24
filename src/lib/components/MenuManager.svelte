@@ -12,6 +12,9 @@
     Eye,
     EyeOff,
     Check,
+    ChevronUp,
+    ChevronDown,
+    GripVertical,
   } from "lucide-svelte";
   import {
     menu,
@@ -23,9 +26,13 @@
     renameCategory,
     setCategoryQrHidden,
     deleteCategory,
+    moveCategory,
+    reorderCategories,
     createItem,
     updateItem,
     deleteItem,
+    moveItem,
+    reorderItems,
     uploadItemImage,
     removeItemImage,
     seedDefaultMenu,
@@ -45,6 +52,10 @@
   let editing = $state(null);
   let busy = $state(false);
   let error = $state("");
+  let dragCatId = $state("");
+  let overCatId = $state("");
+  let dragItemId = $state("");
+  let overItemId = $state("");
 
   let activeCategory = $derived(
     menu.categories.find((category) => category.id === activeCategoryId) ||
@@ -186,6 +197,34 @@
     }
     await run(seedDefaultMenu, "Varsayılan menü aktarıldı.");
   }
+
+  function handleCatDrop(targetId) {
+    const sourceId = dragCatId;
+    dragCatId = "";
+    overCatId = "";
+    if (!sourceId || sourceId === targetId || busy) return;
+    const ids = menu.categories.map((category) => category.id);
+    const from = ids.indexOf(sourceId);
+    const to = ids.indexOf(targetId);
+    if (from < 0 || to < 0) return;
+    ids.splice(from, 1);
+    ids.splice(to, 0, sourceId);
+    void run(() => reorderCategories(ids));
+  }
+
+  function handleItemDrop(targetId) {
+    const sourceId = dragItemId;
+    dragItemId = "";
+    overItemId = "";
+    if (!activeCategory || !sourceId || sourceId === targetId || busy) return;
+    const ids = items.map((item) => item.id);
+    const from = ids.indexOf(sourceId);
+    const to = ids.indexOf(targetId);
+    if (from < 0 || to < 0) return;
+    ids.splice(from, 1);
+    ids.splice(to, 0, sourceId);
+    void run(() => reorderItems(activeCategory.id, ids));
+  }
 </script>
 
 <section class="manager">
@@ -234,8 +273,32 @@
       <h2 class="panel-title">Kategoriler</h2>
 
       <ul class="category-list">
-        {#each menu.categories as category (category.id)}
-          <li class:selected={activeCategory?.id === category.id}>
+        {#each menu.categories as category, index (category.id)}
+          <li
+            class:selected={activeCategory?.id === category.id}
+            class:drag-over={overCatId === category.id && dragCatId !== category.id}
+            draggable={renamingId !== category.id && !busy}
+            ondragstart={(event) => {
+              dragCatId = category.id;
+              event.dataTransfer?.setData("text/plain", category.id);
+            }}
+            ondragover={(event) => {
+              if (!dragCatId || dragCatId === category.id) return;
+              event.preventDefault();
+              overCatId = category.id;
+            }}
+            ondragleave={() => {
+              if (overCatId === category.id) overCatId = "";
+            }}
+            ondrop={(event) => {
+              event.preventDefault();
+              handleCatDrop(category.id);
+            }}
+            ondragend={() => {
+              dragCatId = "";
+              overCatId = "";
+            }}
+          >
             {#if renamingId === category.id}
               <div class="rename-row">
                 <input
@@ -259,6 +322,9 @@
                 </button>
               </div>
             {:else}
+              <span class="drag-handle" aria-hidden="true" title="Sıralamak için sürükleyin">
+                <GripVertical size={14} />
+              </span>
               <button
                 class="category-name"
                 class:qr-hidden={isQrHidden(category)}
@@ -268,6 +334,24 @@
                 <span class="count">{itemsOfCategory(category.id).length}</span>
               </button>
               <div class="category-actions">
+                <button
+                  class="btn icon sm-order"
+                  onclick={() => run(() => moveCategory(category.id, -1))}
+                  disabled={busy || index === 0}
+                  title="Yukarı taşı"
+                  aria-label="{category.name} kategorisini yukarı taşı"
+                >
+                  <ChevronUp size={14} />
+                </button>
+                <button
+                  class="btn icon sm-order"
+                  onclick={() => run(() => moveCategory(category.id, 1))}
+                  disabled={busy || index === menu.categories.length - 1}
+                  title="Aşağı taşı"
+                  aria-label="{category.name} kategorisini aşağı taşı"
+                >
+                  <ChevronDown size={14} />
+                </button>
                 <button
                   class="btn icon"
                   class:active-toggle={isQrHidden(category)}
@@ -347,8 +431,38 @@
         </div>
       {:else}
         <ul class="item-list">
-          {#each items as item (item.id)}
-            <li class="item-row">
+          {#each items as item, index (item.id)}
+            <li
+              class="item-row"
+              class:drag-over={overItemId === item.id && dragItemId !== item.id}
+              draggable={editing?.id !== item.id && !busy}
+              ondragstart={(event) => {
+                if (editing?.id === item.id) return;
+                dragItemId = item.id;
+                event.dataTransfer?.setData("text/plain", item.id);
+              }}
+              ondragover={(event) => {
+                if (!dragItemId || dragItemId === item.id) return;
+                event.preventDefault();
+                overItemId = item.id;
+              }}
+              ondragleave={() => {
+                if (overItemId === item.id) overItemId = "";
+              }}
+              ondrop={(event) => {
+                event.preventDefault();
+                handleItemDrop(item.id);
+              }}
+              ondragend={() => {
+                dragItemId = "";
+                overItemId = "";
+              }}
+            >
+              {#if editing?.id !== item.id}
+                <span class="drag-handle item-handle" aria-hidden="true" title="Sıralamak için sürükleyin">
+                  <GripVertical size={15} />
+                </span>
+              {/if}
               <div class="item-media">
                 {#if itemImageUrl(item)}
                   <img src={itemImageUrl(item)} alt={item.name} width="72" height="72" />
@@ -410,6 +524,24 @@
                 </div>
 
                 <div class="item-actions">
+                  <button
+                    class="btn icon sm-order"
+                    onclick={() => run(() => moveItem(item.id, -1))}
+                    disabled={busy || index === 0}
+                    title="Yukarı taşı"
+                    aria-label="{item.name} ürününü yukarı taşı"
+                  >
+                    <ChevronUp size={15} />
+                  </button>
+                  <button
+                    class="btn icon sm-order"
+                    onclick={() => run(() => moveItem(item.id, 1))}
+                    disabled={busy || index === items.length - 1}
+                    title="Aşağı taşı"
+                    aria-label="{item.name} ürününü aşağı taşı"
+                  >
+                    <ChevronDown size={15} />
+                  </button>
                   <label class="btn icon" title="Resim yükle" aria-label="Resim yükle">
                     <Upload size={15} />
                     <input
@@ -551,7 +683,7 @@
 
   .manager-grid {
     display: grid;
-    grid-template-columns: minmax(240px, 320px) minmax(0, 1fr);
+    grid-template-columns: minmax(280px, 370px) minmax(0, 1fr);
     gap: var(--space-4);
     align-items: start;
   }
@@ -622,7 +754,33 @@
     flex: none;
   }
 
-  .category-actions { display: flex; gap: 2px; flex: none; }
+  .category-actions { display: flex; gap: 1px; flex: none; }
+  .category-actions .btn.icon { width: 26px; height: 26px; padding: 0; }
+
+  .drag-handle {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    color: var(--fg-muted);
+    cursor: grab;
+    flex: none;
+    opacity: 0.6;
+  }
+
+  .drag-handle:active { cursor: grabbing; }
+  .item-handle { align-self: center; }
+
+  .drag-over {
+    outline: 2px dashed var(--accent);
+    outline-offset: -2px;
+    background: var(--accent-soft);
+  }
+
+  .btn.icon.sm-order {
+    width: 28px;
+    height: 28px;
+    padding: 0;
+  }
 
   .rename-row {
     display: flex;

@@ -349,7 +349,11 @@ export function kitchenBlocks(data, profile) {
   const blocks = [];
   blocks.push({
     t: "text",
-    text: data.addition ? "MUTFAK · EK SİPARİŞ" : "MUTFAK FİŞİ",
+    text: data.addition
+      ? "MUTFAK · EK SİPARİŞ"
+      : data.reprint
+        ? "MUTFAK FİŞİ (TEKRAR)"
+        : "MUTFAK FİŞİ",
     align: "center",
     bold: true,
     invert: true,

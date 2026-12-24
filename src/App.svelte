@@ -23,19 +23,39 @@
   import { formatCurrency } from "./lib/format.js";
   import { loadInventory } from "./lib/inventory.svelte.js";
   import { startSettingsSync, stopSettingsSync } from "./lib/settings-sync.svelte.js";
+  import { startTicketsSync, stopTicketsSync } from "./lib/tickets-sync.svelte.js";
 
   let showSettings = $state(false);
   /** Set once the first menu load has picked the terminal's restaurant. */
   let menuLoaded = $state(false);
 
-  // Shared settings follow the signed-in session and the chosen restaurant.
+  // Shared settings and tickets follow the signed-in session and the chosen restaurant.
   $effect(() => {
     const restaurantId = settings.restaurantId;
     if (!session.authenticated || !menuLoaded) {
-      untrack(() => stopSettingsSync());
+      untrack(() => {
+        stopSettingsSync();
+        stopTicketsSync();
+      });
       return;
     }
-    untrack(() => startSettingsSync(restaurantId));
+    untrack(() => {
+      startSettingsSync(restaurantId);
+      startTicketsSync(restaurantId);
+    });
+  });
+
+  // Notify the Chrome extension (without secrets) to re-read POS context from localStorage.
+  $effect(() => {
+    const _auth = session.authenticated;
+    const _pbUrl = settings.pocketbaseUrl;
+    const _restaurantId = settings.restaurantId;
+    void _auth;
+    void _pbUrl;
+    void _restaurantId;
+    if (typeof window !== "undefined") {
+      window.postMessage({ type: "vira-pos:context-changed" }, window.location.origin);
+    }
   });
 
   // Kitchen tracking turned off while the kitchen screen was open.
@@ -64,7 +84,7 @@
    */
   let bridgeReady = false;
   /** Queue entries already handled: the bridge may resend one before our ack reaches it. */
-  const handledEntries = new Set();
+  const handledEntries = new Map();
 
   function announceReady() {
     window.postMessage({ type: "vira-pos:ready" }, window.location.origin);
@@ -82,11 +102,23 @@
     if (!bridgeReady) return;
 
     const ack = [];
+    const results = [];
     for (const entry of data.orders) {
       ack.push(entry?.id);
-      if (entry?.id && handledEntries.has(entry.id)) continue;
-      if (entry?.id) handledEntries.add(entry.id);
+      if (entry?.id && handledEntries.has(entry.id)) {
+        results.push(handledEntries.get(entry.id));
+        continue;
+      }
       const result = importExternalOrder(entry?.order, { fallbackId: String(entry?.id || "") });
+      const ackResult = {
+        id: entry?.id,
+        status: result.status,
+        ticketId: result.ticket?.id || "",
+        unmatched: Array.isArray(result.unmatched) ? result.unmatched : [],
+        mismatch: result.mismatch || null,
+      };
+      if (entry?.id) handledEntries.set(entry.id, ackResult);
+      results.push(ackResult);
       const no = entry?.order?.orderNo ? ` #${entry.order.orderNo}` : "";
       const label = `${entry?.order?.platform || "Online"} siparişi${no}`;
       if (result.status === "imported") {
@@ -107,7 +139,10 @@
         pushToast("Online siparişte ürün okunamadı, adisyon açılmadı.", "error");
       }
     }
-    window.postMessage({ type: "vira-pos:external-order-ack", ids: ack }, window.location.origin);
+    window.postMessage(
+      { type: "vira-pos:external-order-ack", ids: ack, results },
+      window.location.origin,
+    );
   }
 
   onMount(() => {

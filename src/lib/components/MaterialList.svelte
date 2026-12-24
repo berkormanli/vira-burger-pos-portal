@@ -63,6 +63,46 @@
     </p>
   </header>
 
+  <form
+    class="row add-row"
+    onsubmit={(event) => {
+      event.preventDefault();
+      handleAdd();
+    }}
+  >
+    <input
+      class="input"
+      type="text"
+      placeholder="Yeni malzeme, örn. Dana köfte"
+      aria-label="Yeni malzeme adı"
+      bind:value={draft.name}
+      disabled={!ready}
+    />
+    <select class="select" bind:value={draft.unit} aria-label="Yeni malzeme birimi" disabled={!ready}>
+      {#each UNITS as option (option.value)}
+        <option value={option.value}>{option.label}</option>
+      {/each}
+    </select>
+    <label class="price">
+      <input
+        class="input"
+        type="number"
+        min="0"
+        step="0.01"
+        placeholder="0"
+        aria-label="Yeni malzeme fiyatı"
+        bind:value={draft.price}
+        disabled={!ready}
+      />
+      <span class="suffix">₺ / {unitOf(draft.unit).per}</span>
+    </label>
+    <span></span>
+    <button class="pill soft sm" type="submit" disabled={!ready || busy || !draft.name.trim()}>
+      <Plus size={14} />
+      Ekle
+    </button>
+  </form>
+
   {#if inventory.materials.length}
     <div class="rows" role="table" aria-label="Malzemeler">
       <div class="row row-head" role="row">
@@ -126,49 +166,9 @@
     <div class="empty">
       <span class="mark"><Package size={22} /></span>
       <strong>Henüz malzeme yok</strong>
-      <p>Köfte, ekmek, peynir gibi ürünlerde kullandığınız malzemeleri aşağıdan ekleyin.</p>
+      <p>Köfte, ekmek, peynir gibi ürünlerde kullandığınız malzemeleri yukarıdan ekleyin.</p>
     </div>
   {/if}
-
-  <form
-    class="row add-row"
-    onsubmit={(event) => {
-      event.preventDefault();
-      handleAdd();
-    }}
-  >
-    <input
-      class="input"
-      type="text"
-      placeholder="Yeni malzeme, örn. Dana köfte"
-      aria-label="Yeni malzeme adı"
-      bind:value={draft.name}
-      disabled={!ready}
-    />
-    <select class="select" bind:value={draft.unit} aria-label="Yeni malzeme birimi" disabled={!ready}>
-      {#each UNITS as option (option.value)}
-        <option value={option.value}>{option.label}</option>
-      {/each}
-    </select>
-    <label class="price">
-      <input
-        class="input"
-        type="number"
-        min="0"
-        step="0.01"
-        placeholder="0"
-        aria-label="Yeni malzeme fiyatı"
-        bind:value={draft.price}
-        disabled={!ready}
-      />
-      <span class="suffix">₺ / {unitOf(draft.unit).per}</span>
-    </label>
-    <span></span>
-    <button class="pill soft sm" type="submit" disabled={!ready || busy || !draft.name.trim()}>
-      <Plus size={14} />
-      Ekle
-    </button>
-  </form>
 </section>
 
 <style>
@@ -209,8 +209,10 @@
   .row-head span:last-child { width: 36px; }
 
   .add-row {
-    border-bottom: 0;
-    padding-top: 0;
+    background: var(--muted);
+    padding: var(--space-3);
+    border: 1px solid var(--border);
+    border-radius: var(--radius-lg);
   }
 
   .price {

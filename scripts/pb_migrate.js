@@ -187,6 +187,11 @@ async function runMigration() {
           min: 0,
         },
         {
+          name: 'order',
+          type: 'number',
+          required: false,
+        },
+        {
           name: 'ingredients',
           type: 'json',
           required: false,
@@ -336,6 +341,13 @@ async function runMigration() {
       required: false,
     });
 
+    console.log('\nAdding order field to menu_items...');
+    menuItemsCollection = await ensureField(menuItemsCollection, {
+      name: 'order',
+      type: 'number',
+      required: false,
+    });
+
     // Restaurant-wide terminal settings (tables, kitchen flow) and printer
     // settings, one record per restaurant, shared by its terminals. Signed-in
     // accounts only: the printer setup is not public.
@@ -365,6 +377,116 @@ async function runMigration() {
       createRule: '@request.auth.id != ""',
       updateRule: '@request.auth.id != ""',
       deleteRule: null,
+    });
+
+    // Captured online delivery platform orders (Trendyol Go Yemek, etc.)
+    // stored verbatim so items, options, raw text and unmatched products are
+    // preserved even when platform names differ from the POS menu.
+    console.log('\nCreating online_orders collection...');
+    await getOrCreateCollection({
+      name: 'online_orders',
+      type: 'base',
+      fields: [
+        {
+          name: 'restaurant',
+          type: 'relation',
+          required: false,
+          collectionId: restaurants.id,
+          cascadeDelete: false,
+          maxSelect: 1,
+        },
+        { name: 'platform', type: 'text', required: true },
+        { name: 'order_no', type: 'text', required: false },
+        { name: 'external_id', type: 'text', required: true },
+        { name: 'customer', type: 'text', required: false },
+        { name: 'note', type: 'text', required: false },
+        { name: 'info', type: 'text', required: false },
+        { name: 'total', type: 'number', required: false },
+        { name: 'discount', type: 'number', required: false },
+        { name: 'items', type: 'json', required: false, maxSize: 2000000 },
+        { name: 'raw_text', type: 'text', required: false },
+        { name: 'raw_payload', type: 'json', required: false, maxSize: 2000000 },
+        { name: 'source_url', type: 'text', required: false },
+        { name: 'placed_at', type: 'text', required: false },
+        {
+          name: 'pos_status',
+          type: 'select',
+          required: false,
+          maxSelect: 1,
+          values: ['pending', 'imported', 'unmatched', 'duplicate', 'invalid', 'parse_failed'],
+        },
+        { name: 'pos_ticket_id', type: 'text', required: false },
+        { name: 'unmatched_items', type: 'json', required: false, maxSize: 500000 },
+        { name: 'mismatch', type: 'json', required: false, maxSize: 500000 },
+      ],
+      indexes: [
+        'CREATE UNIQUE INDEX `idx_online_orders_external_id` ON `online_orders` (`external_id`)',
+      ],
+      listRule: '@request.auth.id != ""',
+      viewRule: '@request.auth.id != ""',
+      createRule: '@request.auth.id != ""',
+      updateRule: '@request.auth.id != ""',
+      deleteRule: null,
+    });
+
+    // POS tickets (adisyonlar), synced across terminals of the same restaurant.
+    console.log('\nCreating tickets collection...');
+    await getOrCreateCollection({
+      name: 'tickets',
+      type: 'base',
+      fields: [
+        {
+          name: 'restaurant',
+          type: 'relation',
+          required: false,
+          collectionId: restaurants.id,
+          cascadeDelete: false,
+          maxSelect: 1,
+        },
+        { name: 'ticket_id', type: 'text', required: true },
+        { name: 'table_id', type: 'text', required: false },
+        { name: 'table_name', type: 'text', required: false },
+        { name: 'guest_name', type: 'text', required: false },
+        { name: 'note', type: 'text', required: false },
+        {
+          name: 'status',
+          type: 'select',
+          required: true,
+          maxSelect: 1,
+          values: ['open', 'closed'],
+        },
+        {
+          name: 'kitchen_status',
+          type: 'select',
+          required: false,
+          maxSelect: 1,
+          values: ['pending', 'preparing', 'ready', 'completed'],
+        },
+        {
+          name: 'payment_method',
+          type: 'select',
+          required: false,
+          maxSelect: 1,
+          values: ['cash', 'card', 'online'],
+        },
+        { name: 'platform', type: 'text', required: false },
+        { name: 'commission_rate', type: 'number', required: false },
+        { name: 'total', type: 'number', required: false },
+        { name: 'items', type: 'json', required: false, maxSize: 2000000 },
+        { name: 'opened_at', type: 'text', required: false },
+        { name: 'closed_at', type: 'text', required: false },
+        { name: 'client_updated_at', type: 'text', required: false },
+      ],
+      indexes: [
+        'CREATE UNIQUE INDEX `idx_tickets_restaurant_ticket_id` ON `tickets` (`restaurant`, `ticket_id`)',
+        'CREATE INDEX `idx_tickets_restaurant_status` ON `tickets` (`restaurant`, `status`)',
+        'CREATE INDEX `idx_tickets_restaurant_opened_at` ON `tickets` (`restaurant`, `opened_at`)',
+      ],
+      listRule: '@request.auth.id != ""',
+      viewRule: '@request.auth.id != ""',
+      createRule: '@request.auth.id != ""',
+      updateRule: '@request.auth.id != ""',
+      deleteRule: '@request.auth.id != ""',
     });
 
     console.log('\nMigration completed successfully!');

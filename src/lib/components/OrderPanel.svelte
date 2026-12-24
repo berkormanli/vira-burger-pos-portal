@@ -279,9 +279,9 @@
       <div class="panel-tools">
         <button
           class="btn sm outline"
-          onclick={() => sendToKitchen(pos.order.ticketId)}
-          disabled={!unsentCount}
-          title={unsentCount ? "Yeni ürünleri mutfağa yazdır" : "Mutfağa gönderilmemiş ürün yok"}
+          onclick={() => sendToKitchen(pos.order.ticketId, { fallbackToAll: true })}
+          disabled={!openLines.length}
+          title={unsentCount ? "Yeni ürünleri mutfağa yazdır" : "Mutfak fişini tekrar yazdır"}
         >
           <ChefHat size={14} />
           Mutfağa gönder

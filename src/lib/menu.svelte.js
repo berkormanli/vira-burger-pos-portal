@@ -124,8 +124,28 @@ function asIngredients(value) {
   return [];
 }
 
+function numericOrder(value) {
+  if (value === null || value === undefined || value === "") return Number.MAX_SAFE_INTEGER;
+  const num = Number(value);
+  return Number.isFinite(num) ? num : Number.MAX_SAFE_INTEGER;
+}
+
+function sortByOrder(list) {
+  return list
+    .map((entry, index) => ({ entry, index }))
+    .sort((a, b) => {
+      const diff = numericOrder(a.entry?.order) - numericOrder(b.entry?.order);
+      if (diff !== 0) return diff;
+      const ca = String(a.entry?.created || "");
+      const cb = String(b.entry?.created || "");
+      if (ca && cb && ca !== cb) return ca.localeCompare(cb);
+      return a.index - b.index;
+    })
+    .map(({ entry }) => entry);
+}
+
 export function itemsOfCategory(categoryId) {
-  return menu.items.filter((item) => item.category === categoryId);
+  return sortByOrder(menu.items.filter((item) => item.category === categoryId));
 }
 
 /** Public URL of a menu item image, sized for the product card. */
@@ -182,8 +202,8 @@ export async function loadMenu() {
     const items = await pb.collection("menu_items").getFullList();
 
     const allowed = new Set(categories.map((category) => category.id));
-    menu.categories = categories;
-    menu.items = items.filter((item) => allowed.has(item.category));
+    menu.categories = sortByOrder(categories);
+    menu.items = sortByOrder(items.filter((item) => allowed.has(item.category)));
     menu.status = "ready";
     menu.offline = false;
     menu.empty = false;
@@ -220,6 +240,7 @@ export function useFallbackMenu(reason = "offline") {
       id: `local-${categoryIndex}-${itemIndex}`,
       name: item.name,
       price: item.price,
+      order: itemIndex,
       ingredients: [...item.ingredients],
       image: "",
       category: `local-${categoryIndex}`,
@@ -278,11 +299,53 @@ export async function deleteCategory(id) {
   menu.items = menu.items.filter((item) => item.category !== id);
 }
 
+export async function reorderCategories(orderedIds) {
+  const prev = [...menu.categories];
+  const byId = new Map(prev.map((category) => [category.id, category]));
+  const next = orderedIds
+    .map((id) => byId.get(id))
+    .filter(Boolean);
+  // Keep any category omitted from orderedIds at the end.
+  for (const category of prev) {
+    if (!orderedIds.includes(category.id)) next.push(category);
+  }
+  const reassigned = next.map((category, index) => ({ ...category, order: index }));
+  menu.categories = reassigned;
+
+  try {
+    const changed = reassigned.filter((category) => {
+      const old = byId.get(category.id);
+      return Number(old?.order) !== category.order;
+    });
+    await Promise.all(
+      changed.map((category) =>
+        pb.collection("menu_categories").update(category.id, { order: category.order }),
+      ),
+    );
+  } catch (error) {
+    menu.categories = prev;
+    throw error;
+  }
+}
+
+export async function moveCategory(id, delta) {
+  const index = menu.categories.findIndex((category) => category.id === id);
+  const target = index + delta;
+  if (index < 0 || target < 0 || target >= menu.categories.length) return;
+  const ids = menu.categories.map((category) => category.id);
+  [ids[index], ids[target]] = [ids[target], ids[index]];
+  await reorderCategories(ids);
+}
+
 /* ── Item operations ──────────────────────────────────────────────────── */
 
 /** Raised when PocketBase lacks the `qr_hidden` field (migration not run yet). */
 export const QR_FIELD_MISSING =
   "PocketBase'de qr_hidden alanı yok. Önce `pnpm pb:migrate` çalıştırılmalı.";
+
+/** Raised when PocketBase lacks `menu_items.order` (migration not run yet). */
+export const ORDER_FIELD_MISSING =
+  "PocketBase'de menu_items.order alanı yok. Önce `pnpm pb:migrate` çalıştırılmalı.";
 
 /** Whether the category or item is left out of the customer QR menu. The POS still uses it. */
 export function isQrHidden(record) {
@@ -298,16 +361,68 @@ export async function createItem({ categoryId, name, price, ingredients, qrHidde
     throw new Error("Fiyat geçerli bir sayı olmalı.");
   }
 
+  const categoryItems = itemsOfCategory(categoryId);
+  const order = categoryItems.length
+    ? Math.max(...categoryItems.map((entry) => (Number.isFinite(Number(entry.order)) ? Number(entry.order) : -1))) + 1
+    : 0;
+
   const created = await pb.collection("menu_items").create({
     category: categoryId,
     name: cleanName,
     price: numericPrice,
+    order,
     ingredients: asIngredients(ingredients),
     ...(qrHidden ? { qr_hidden: true } : {}),
   });
   menu.items = [...menu.items, created];
   // The item exists either way; callers warn when `qr_hidden` did not stick.
   return created;
+}
+
+export async function reorderItems(categoryId, orderedIds) {
+  const prev = [...menu.items];
+  const categoryItems = itemsOfCategory(categoryId);
+  const byId = new Map(categoryItems.map((item) => [item.id, item]));
+  const next = orderedIds.map((id) => byId.get(id)).filter(Boolean);
+  for (const item of categoryItems) {
+    if (!orderedIds.includes(item.id)) next.push(item);
+  }
+  const reassignedMap = new Map(
+    next.map((item, index) => [item.id, { ...item, order: index }]),
+  );
+
+  menu.items = prev.map((item) => reassignedMap.get(item.id) || item);
+
+  try {
+    const changed = next
+      .map((item, index) => ({ id: item.id, order: index, oldOrder: item.order }))
+      .filter(({ order, oldOrder }) => Number(oldOrder) !== order);
+
+    if (!changed.length) return;
+    const updates = await Promise.all(
+      changed.map(({ id, order }) => pb.collection("menu_items").update(id, { order })),
+    );
+    if (updates.some((record) => record?.order === undefined)) {
+      throw new Error(ORDER_FIELD_MISSING);
+    }
+    const updatedById = new Map(updates.map((record) => [record.id, record]));
+    menu.items = menu.items.map((item) => updatedById.get(item.id) || item);
+  } catch (error) {
+    menu.items = prev;
+    throw error;
+  }
+}
+
+export async function moveItem(id, delta) {
+  const item = menu.items.find((entry) => entry.id === id);
+  if (!item) return;
+  const list = itemsOfCategory(item.category);
+  const index = list.findIndex((entry) => entry.id === id);
+  const target = index + delta;
+  if (index < 0 || target < 0 || target >= list.length) return;
+  const ids = list.map((entry) => entry.id);
+  [ids[index], ids[target]] = [ids[target], ids[index]];
+  await reorderItems(item.category, ids);
 }
 
 export async function updateItem(id, { name, price, ingredients, qrHidden }) {
@@ -384,11 +499,13 @@ export async function seedDefaultMenu() {
       order: order++,
       restaurant: menu.restaurantId || "",
     });
+    let itemOrder = 0;
     for (const item of category.items) {
       await pb.collection("menu_items").create({
         category: created.id,
         name: item.name,
         price: item.price,
+        order: itemOrder++,
         ingredients: [...item.ingredients],
       });
     }
