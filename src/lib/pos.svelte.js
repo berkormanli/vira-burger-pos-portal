@@ -1014,6 +1014,30 @@ export function importExternalOrder(order, { fallbackId = "" } = {}) {
     });
   }
 
+  // Append configured fixed online expense menu items (e.g. Benzin parası,
+  // Paket gideri) as 1 unit at 0 TL so revenue & commission stay exact while
+  // their recipe costs flow into the expense report.
+  for (const itemId of settings.onlineAutoItems || []) {
+    const product = menu.items.find((entry) => entry.id === itemId);
+    if (!product) continue;
+    if (lines.some((line) => line.productId === product.id)) continue;
+    lines.push({
+      lineId: uid("line"),
+      productId: product.id,
+      name: product.name,
+      price: 0,
+      quantity: 1,
+      sentQuantity: 1,
+      ingredients: [],
+      removedIngredients: [],
+      note: "Otomatik online gideri",
+      status: "paid",
+      paidAt: now,
+      paidReceiptId: receiptId,
+      usage: recipeUsage(product.id, 1),
+    });
+  }
+
   const ticket = {
     id,
     tableId: ONLINE_TABLE.id,

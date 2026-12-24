@@ -22,13 +22,18 @@
     renameTable,
     removeTable,
     tableZones,
+    addOnlineAutoItem,
+    removeOnlineAutoItem,
   } from "../settings.svelte.js";
   import { pos, persistTickets, pushToast, sanitizeTicket } from "../pos.svelte.js";
   import { printing, savePrinting, loadPrinting, activeProfile } from "../printing/print.svelte.js";
   import { syncPocketBaseUrl } from "../pocketbase.js";
-  import { menu } from "../menu.svelte.js";
+  import { menu, itemsOfCategory } from "../menu.svelte.js";
+  import { recipeCost } from "../inventory.svelte.js";
+  import { formatCurrency } from "../format.js";
   import { settingsSync } from "../settings-sync.svelte.js";
   import { ticketsSync, syncImportedTickets } from "../tickets-sync.svelte.js";
+  import SearchSelect from "./SearchSelect.svelte";
 
   let { open = false, onClose, onReloadMenu } = $props();
 
@@ -43,6 +48,7 @@
       soundEnabled = settings.soundEnabled;
       kitchenFlow = settings.kitchenFlow;
       trendyolCommission = settings.trendyolCommission;
+      selectedAutoItemId = "";
       error = "";
       dialogEl.showModal();
     }
@@ -56,11 +62,22 @@
   let soundEnabled = $state(settings.soundEnabled);
   let kitchenFlow = $state(settings.kitchenFlow);
   let trendyolCommission = $state(settings.trendyolCommission);
+  let selectedAutoItemId = $state("");
   let tableName = $state("");
   let tableZone = $state("Salon");
   let error = $state("");
 
   let zones = $derived([...new Set([...tableZones(), "Salon", "Teras"])]);
+  let autoItemGroups = $derived(
+    menu.categories
+      .map((category) => ({
+        label: category.name,
+        options: itemsOfCategory(category.id)
+          .filter((item) => !settings.onlineAutoItems.includes(item.id))
+          .map((item) => ({ value: item.id, label: item.name })),
+      }))
+      .filter((group) => group.options.length > 0),
+  );
 
   function applyConnection() {
     const url = pocketbaseUrl.trim();
@@ -92,6 +109,14 @@
     pushToast("Masa eklendi.", "success");
   }
 
+  function handleAddOnlineAutoItem() {
+    if (!selectedAutoItemId) return;
+    if (addOnlineAutoItem(selectedAutoItemId)) {
+      selectedAutoItemId = "";
+      pushToast("Otomatik gider kalemi eklendi.", "success");
+    }
+  }
+
   function handleBackdrop(event) {
     if (event.target === dialogEl) onClose?.();
   }
@@ -105,6 +130,7 @@
         soundEnabled: settings.soundEnabled,
         kitchenFlow: settings.kitchenFlow,
         trendyolCommission: settings.trendyolCommission,
+        onlineAutoItems: [...settings.onlineAutoItems],
         tables: settings.tables,
       },
       tickets: pos.tickets,
@@ -160,6 +186,15 @@
       }
       if (parsed.settings?.trendyolCommission !== undefined) {
         settings.trendyolCommission = clampCommission(parsed.settings.trendyolCommission);
+      }
+      if (Array.isArray(parsed.settings?.onlineAutoItems)) {
+        settings.onlineAutoItems = [
+          ...new Set(
+            parsed.settings.onlineAutoItems
+              .map((id) => String(id || "").trim())
+              .filter(Boolean),
+          ),
+        ];
       }
       if (Array.isArray(parsed.printing?.profiles) && parsed.printing.profiles.length) {
         Object.assign(printing, {
@@ -353,7 +388,7 @@
       </section>
 
       <section class="settings-group">
-        <h3><Percent size={16} /> Online platform komisyonu</h3>
+        <h3><Percent size={16} /> Online sipariş giderleri</h3>
         <div class="field">
           <label for="set-trendyol-commission">Trendyol komisyon oranı (%)</label>
           <input
@@ -368,6 +403,64 @@
           <span class="help">
             Online/Trendyol siparişlerinin raporlarda (Bugün ve Gider Raporu) net kârdan
             düşülecek komisyon yüzdesi. Tüm terminallerle paylaşılır.
+          </span>
+        </div>
+
+        <div class="field">
+          <span class="label">Otomatik eklenecek gider kalemleri (her online siparişe 1 adet)</span>
+          {#if settings.onlineAutoItems.length}
+            <ul class="auto-item-list">
+              {#each settings.onlineAutoItems as itemId (itemId)}
+                {@const item = menu.items.find((entry) => entry.id === itemId)}
+                {@const cost = item ? recipeCost(item.id) : null}
+                <li>
+                  <div class="auto-item-info">
+                    <strong class:muted={!item}>{item?.name || "Silinmiş ürün"}</strong>
+                    <span class="help">
+                      1 adet · 0 ₺
+                      {#if item}
+                        {#if cost !== null}
+                          · Maliyet: {formatCurrency(cost)}
+                        {:else}
+                          · <span class="badge outline">Reçete yok</span>
+                        {/if}
+                      {/if}
+                    </span>
+                  </div>
+                  <button
+                    class="btn icon danger"
+                    type="button"
+                    onclick={() => removeOnlineAutoItem(itemId)}
+                    aria-label="{item?.name || 'Kalemi'} kaldır"
+                  >
+                    <Trash2 size={15} />
+                  </button>
+                </li>
+              {/each}
+            </ul>
+          {/if}
+          <div class="add-auto-item">
+            <SearchSelect
+              bind:value={selectedAutoItemId}
+              groups={autoItemGroups}
+              placeholder="Menüden ürün seçin (ör. Benzin parası)"
+              ariaLabel="Otomatik online gider kalemi"
+              emptyText="Eşleşen ürün yok"
+            />
+            <button
+              class="pill soft sm"
+              type="button"
+              onclick={handleAddOnlineAutoItem}
+              disabled={!selectedAutoItemId}
+            >
+              <Plus size={14} />
+              Ekle
+            </button>
+          </div>
+          <span class="help">
+            Menüde tanımlı 0 TL'lik gider ürünlerini (ör. Benzin parası, Paket gideri) seçin.
+            Her online siparişe otomatik 1'er adet eklenir; reçete maliyetleri gider raporuna
+            yansır, ciroyu değiştirmez.
           </span>
         </div>
       </section>
@@ -531,6 +624,46 @@
   .add-table {
     display: grid;
     grid-template-columns: minmax(0, 1fr) 140px auto;
+    gap: var(--space-2);
+    width: 100%;
+    align-items: center;
+  }
+
+  .auto-item-list {
+    list-style: none;
+    margin: 0 0 var(--space-2);
+    padding: 0;
+    width: 100%;
+    display: flex;
+    flex-direction: column;
+    gap: var(--space-2);
+  }
+
+  .auto-item-list li {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: var(--space-2);
+    padding: var(--space-2) var(--space-3);
+    background: var(--muted);
+    border: 1px solid var(--border);
+    border-radius: var(--radius-md);
+  }
+
+  .auto-item-info {
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+    min-width: 0;
+  }
+
+  .auto-item-info strong {
+    font-size: var(--text-sm);
+  }
+
+  .add-auto-item {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
     gap: var(--space-2);
     width: 100%;
     align-items: center;

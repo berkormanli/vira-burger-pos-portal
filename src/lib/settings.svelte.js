@@ -10,7 +10,12 @@ export const SETTINGS_STORAGE_KEY = "vira_pos_settings_v1";
 const STORAGE_KEY = SETTINGS_STORAGE_KEY;
 
 /** Settings shared by all terminals of a restaurant through PocketBase. */
-export const SHARED_SETTING_KEYS = ["kitchenFlow", "trendyolCommission", "tables"];
+export const SHARED_SETTING_KEYS = ["kitchenFlow", "trendyolCommission", "onlineAutoItems", "tables"];
+
+function cleanItemIds(list) {
+  if (!Array.isArray(list)) return [];
+  return [...new Set(list.map((entry) => String(entry || "").trim()).filter(Boolean))];
+}
 
 /** Clamp a commission percentage to [0, 100]. */
 export function clampCommission(value) {
@@ -61,6 +66,7 @@ export const settings = $state({
    */
   kitchenFlow: false,
   trendyolCommission: 0,
+  onlineAutoItems: [],
   tables: defaultTables(),
 });
 
@@ -102,6 +108,9 @@ export function applySharedSettings(parsed) {
   if (parsed.trendyolCommission !== undefined && parsed.trendyolCommission !== null && parsed.trendyolCommission !== "") {
     settings.trendyolCommission = clampCommission(parsed.trendyolCommission);
   }
+  if (Array.isArray(parsed.onlineAutoItems)) {
+    settings.onlineAutoItems = cleanItemIds(parsed.onlineAutoItems);
+  }
   if (Array.isArray(parsed.tables) && parsed.tables.length) {
     const tables = parsed.tables
       .filter((table) => table && table.id && table.name)
@@ -119,6 +128,7 @@ export function sharedSettingsSnapshot() {
   return {
     kitchenFlow: settings.kitchenFlow,
     trendyolCommission: settings.trendyolCommission,
+    onlineAutoItems: [...settings.onlineAutoItems],
     tables: settings.tables.map(({ id, name, zone }) => ({ id, name, zone })),
   };
 }
@@ -140,6 +150,7 @@ export function saveSettings() {
         soundEnabled: settings.soundEnabled,
         kitchenFlow: settings.kitchenFlow,
         trendyolCommission: settings.trendyolCommission,
+        onlineAutoItems: [...settings.onlineAutoItems],
         tables: settings.tables,
       }),
     );
@@ -203,5 +214,20 @@ export function renameTable(id, name) {
 
 export function removeTable(id) {
   settings.tables = settings.tables.filter((table) => table.id !== id);
+  saveSettings();
+}
+
+export function addOnlineAutoItem(itemId) {
+  const cleanId = String(itemId || "").trim();
+  if (!cleanId) return false;
+  if (settings.onlineAutoItems.includes(cleanId)) return false;
+  settings.onlineAutoItems = [...settings.onlineAutoItems, cleanId];
+  saveSettings();
+  return true;
+}
+
+export function removeOnlineAutoItem(itemId) {
+  const cleanId = String(itemId || "").trim();
+  settings.onlineAutoItems = settings.onlineAutoItems.filter((id) => id !== cleanId);
   saveSettings();
 }

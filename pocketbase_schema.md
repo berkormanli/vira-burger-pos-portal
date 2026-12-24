@@ -61,7 +61,7 @@ Restaurant-wide settings of the POS terminals, one record per restaurant (unique
 | Field Name | Type | Required | Description |
 | :--- | :--- | :--- | :--- |
 | `restaurant` | `relation` | No | The `restaurants` record the settings belong to (empty = terminals without a restaurant). |
-| `settings` | `json` | No | `{ kitchenFlow, trendyolCommission, tables: [{ id, name, zone }] }` |
+| `settings` | `json` | No | `{ kitchenFlow, trendyolCommission, onlineAutoItems: [<menu_items id>], tables: [{ id, name, zone }] }` |
 | `printing` | `json` | No | Printer profiles, auto-print switches and the receipt header (`business`, logo as a data URL). `activeProfileId` / `kitchenProfileId` are only a default: each terminal keeps its own choice. |
 
 The PocketBase address, the auth collection, the chosen restaurant and the sound switch are never synced; they stay in the terminal's localStorage.
